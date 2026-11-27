@@ -16,13 +16,16 @@ classifiers = [
 ]
 
 [project.scripts]
-pz = "port_manager.cli:main"
+pz = "port_zap.cli:main"
 
 [project.optional-dependencies]
 test = ["uvicorn>=0.23"]
 
 [tool.setuptools]
-packages = ["port_manager"]
+packages = ["port_zap"]
+
+[tool.setuptools.package-dir]
+port_zap = "src"
 
 [tool.ruff]
 line-length = 100

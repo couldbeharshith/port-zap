@@ -6,12 +6,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from port_manager.arguments import arguments
-from port_manager.cleanup import Target, recheck
-from port_manager.ports import Endpoint
-from port_manager.processes import app_kind, spawn_worker
-from port_manager.projects import app_project, in_scope, project
-from port_manager.safety import eligible
+from src.arguments import arguments
+from src.cleanup import Target, recheck
+from src.ports import Endpoint
+from src.processes import app_kind, spawn_worker
+from src.projects import app_project, in_scope, project
+from src.safety import eligible
 
 
 class ArgumentTests(unittest.TestCase):
@@ -125,15 +125,15 @@ class SafetyTests(unittest.TestCase):
         opts = arguments(["8000", "-k"])
         windows = Mock()
         with (
-            patch("port_manager.cleanup.inspect_process", return_value={"create_time": 2}),
+            patch("src.cleanup.inspect_process", return_value={"create_time": 2}),
             self.assertRaisesRegex(ValueError, "identity"),
         ):
             recheck(opts, windows, target, None)
         with (
-            patch("port_manager.cleanup.inspect_process", return_value=target.info),
-            patch("port_manager.cleanup.session_protection"),
-            patch("port_manager.cleanup.eligible", return_value=root),
-            patch("port_manager.cleanup.endpoints", return_value=[]),
+            patch("src.cleanup.inspect_process", return_value=target.info),
+            patch("src.cleanup.session_protection"),
+            patch("src.cleanup.eligible", return_value=root),
+            patch("src.cleanup.endpoints", return_value=[]),
             self.assertRaisesRegex(ValueError, "endpoint"),
         ):
             recheck(opts, windows, target, None)

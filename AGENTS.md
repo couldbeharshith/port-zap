@@ -6,13 +6,13 @@ Port Zap (`pz`) is a local Windows CLI for inspecting TCP and UDP endpoints and 
 
 | File | Responsibility |
 | --- | --- |
-| `pz.py`, `port_manager/cli.py` | Source and installed entry points, command dispatch, exit handling |
-| `port_manager/arguments.py` | Flag aliases, input validation, incompatible modes and CLI help |
-| `port_manager/ports.py`, `display.py` | Endpoint snapshots, filtering and exclusive bind probes. Table, detail, tree, watch and JSON output live in `display.py`. |
-| `port_manager/processes.py`, `projects.py` | Process metadata, server recognition and project boundaries |
-| `port_manager/safety.py`, `cleanup.py` | Eligibility, target planning, confirmation, revalidation, termination and port verification |
-| `port_manager/windows.py` | Native process handles, session and console checks, active service enumeration |
-| `pyproject.toml` | Packaging, the `pz` console entry point, dependencies and Ruff settings |
+| `pz.py`, `src/cli.py` | Source and installed entry points, command dispatch, exit handling |
+| `src/arguments.py` | Flag aliases, input validation, incompatible modes and CLI help |
+| `src/ports.py`, `src/display.py` | Endpoint snapshots, filtering and exclusive bind probes. Table, detail, tree, watch and JSON output live in `src/display.py`. |
+| `src/processes.py`, `src/projects.py` | Process metadata, server recognition and project boundaries |
+| `src/safety.py`, `src/cleanup.py` | Eligibility, target planning, confirmation, revalidation, termination and port verification |
+| `src/windows.py` | Native process handles, session and console checks, active service enumeration |
+| `pyproject.toml` | Packaging, the `pz` console entry point, the `src/` to `port_zap` package mapping, dependencies and Ruff settings |
 
 ## CLI contract
 
@@ -33,4 +33,4 @@ Port Zap (`pz`) is a local Windows CLI for inspecting TCP and UDP endpoints and 
 - Use Windows for process and socket integration tests. Run `py -3 -m unittest discover -s tests -v` from the repo root. Install with `py -3 -m pip install -e ".[test]"` in a development environment to include the Uvicorn reload test.
 - Exercise the checkout with `py -3 pz.py --help`. When checking an installed command or local launcher, run from a separate project directory and verify the caller's working directory, arguments and exit status pass through.
 - Use disposable loopback listeners with OS-assigned ports for termination tests. With existing processes, use inspection or `--dry-run`. For changes to cleanup or recognition, test both eligibility and refusal, especially PID reuse, endpoint handoff and neighboring or nested projects.
-- Keep native calls in `windows.py`, CLI help and the README in sync with user-visible changes, and comments focused on Windows behavior or safety rationale. Use the repository's Ruff configuration (`ruff check .` and `ruff format --check .`).
+- Keep native calls in `src/windows.py`, CLI help and the README in sync with user-visible changes, and comments focused on Windows behavior or safety rationale. Use the repository's Ruff configuration (`ruff check .` and `ruff format --check .`).

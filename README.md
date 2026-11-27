@@ -65,4 +65,4 @@ py -3 -m pip install -e ".[test]"
 py -3 -m unittest discover -s tests -v
 ```
 
-The Windows integration tests launch disposable loopback listeners. Project matching lives in `projects.py`, command recognition in `processes.py`, and termination policy in `safety.py`. The `cleanup.py` module handles preview, confirmation, revalidation and port verification. Native Windows calls are confined to `windows.py`.
+The Windows integration tests launch disposable loopback listeners. Source files live in `src/` and install as the `port_zap` Python package. Project matching lives in `src/projects.py`, command recognition in `src/processes.py`, and termination policy in `src/safety.py`. The `src/cleanup.py` module handles preview, confirmation, revalidation and port verification. Native Windows calls are confined to `src/windows.py`.
