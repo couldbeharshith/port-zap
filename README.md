@@ -1,0 +1,68 @@
+# Port Zap
+
+Port Zap is a Windows CLI for inspecting local TCP and UDP ports and stopping development servers by project. Run it from the checkout you want to clear before starting your next app.
+
+## Install
+
+From the repository directory, install with Python 3.10 or newer. The package installs the `pz` command and its runtime dependency, `psutil`.
+
+```powershell
+py -3 -m pip install .
+pz --help
+```
+
+To run from a checkout, install `psutil` in your Python environment and invoke `py -3 path\to\pz.py`. A batch launcher on your PATH can call that file by its absolute path. Run the launcher from the project you want to inspect or clear.
+
+## Switch projects
+
+```powershell
+cd D:\projects\my-app
+pz -dev --dry-run     # See exactly which processes qualify
+pz -dev -k           # Review the batch and confirm once
+pz -dev -k -f        # Same checks, skip the prompt
+```
+
+Use `pz -dev -a -k` to review eligible servers across all projects in your Windows session. `--all` is the long spelling of `-a`. The preview includes process names, PIDs, ports and project paths. Stopping a process closes every connection it owns.
+
+**Project scope.** Port Zap finds the nearest project marker, such as `.git`, `package.json` or `pyproject.toml`, for both your current directory and the server’s working directory. From a Git root, cleanup includes packages such as `frontend` and `backend`. From a package with its own marker, cleanup stays in that package. Nested Git repositories have their own scope. Without a marker, the working directories must match exactly.
+
+**Server recognition.** Bulk cleanup requires a listening TCP socket and a recognizable server command. Supported examples include Next.js, Vite, Uvicorn, FastAPI, Flask, Django, `python -m http.server`, and project-local entry points such as `node server.js` and `python app.py`. Running `pz -dev` gives a broader inspection view that includes development runtimes, shared services and common ports. Use `--dry-run` for the actual cleanup list.
+
+## Inspect ports
+
+| Command | Result |
+| --- | --- |
+| `pz` | List local TCP and UDP endpoints |
+| `pz 3000,8000 -d -tree` | Show owners, addresses, command lines and related processes |
+| `pz -r 3000-9000 -tcp -l` | Find TCP listeners in an inclusive range |
+| `pz -p "node*" -e` | Find established connections by process name |
+| `pz -py -uvicorn -w -i 2` | Watch matching Python or Uvicorn processes every two seconds |
+| `pz -dev -w -json` | Stream one JSON snapshot per line with opened and closed groups |
+| `pz 8000 -free` | Find a port at or above 8000 bindable on both TCP and UDP |
+| `pz 8000 -k` | Review eligible owners of this specific port, across projects |
+
+Filters combine with AND. Runtime selectors (`-node`, `-py`, `-uvicorn`) combine with OR. Press Ctrl+C to end a watch. A free-port result reflects the moment of the bind check.
+
+## What cleanup verifies
+
+Port Zap checks account, Windows session, executable, process creation time, critical-process status and active service ownership. It protects the invoking shell and its ancestors, known system and desktop processes, and shared infrastructure such as Docker and common databases. An inaccessible identity is skipped. Run it as your usual development user.
+
+After confirmation, Port Zap rechecks the selected endpoint and terminates through a handle held since the preview. In dev mode, a recognized Uvicorn `--reload` supervisor can share its socket with one directly verified worker. Both appear in the preview. An ambiguous worker blocks that cleanup.
+
+Termination is immediate. Port Zap checks the affected ports afterward and reports a port that stays busy or has been reclaimed. If a supervisor keeps restarting a server, stop it in its original terminal with Ctrl+C. For unrecognized servers, inspect the owner with `pz PORT -d` before choosing an explicit port cleanup.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Completed, no matches, or cancelled at the prompt |
+| `1` | Error, an intended target was skipped, or a checked port remains busy |
+| `2` | Invalid arguments |
+| `130` | Interrupted |
+
+## Development
+
+```powershell
+py -3 -m pip install -e ".[test]"
+py -3 -m unittest discover -s tests -v
+```
+
+The Windows integration tests launch disposable loopback listeners. Project matching lives in `projects.py`, command recognition in `processes.py`, and termination policy in `safety.py`. The `cleanup.py` module handles preview, confirmation, revalidation and port verification. Native Windows calls are confined to `windows.py`.
