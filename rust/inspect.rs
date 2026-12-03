@@ -335,6 +335,50 @@ fn summary_processes(pids: &[Pid]) -> BTreeMap<u32, Info> {
     infos
 }
 
+/// Tree output follows each owner's ancestors and descendants up to 32 levels.
+fn tree_process_ids(owners: &[Pid], parents: &BTreeMap<u32, u32>) -> BTreeSet<Pid> {
+    let mut wanted = BTreeSet::new();
+    let mut children = BTreeMap::<u32, Vec<u32>>::new();
+    for (&pid, &parent) in parents {
+        children.entry(parent).or_default().push(pid);
+    }
+    let mut level = Vec::new();
+    for owner in owners {
+        let mut pid = owner.as_u32();
+        if pid == 0 {
+            continue;
+        }
+        level.push(pid);
+        for _ in 0..32 {
+            let Some(&parent) = parents.get(&pid) else {
+                break;
+            };
+            if parent == 0 {
+                break;
+            }
+            wanted.insert(Pid::from_u32(parent));
+            pid = parent;
+        }
+    }
+    let mut descendants: BTreeSet<_> = level.iter().copied().collect();
+    for _ in 0..32 {
+        let mut next = Vec::new();
+        for pid in level {
+            for &child in children.get(&pid).into_iter().flatten() {
+                if descendants.insert(child) {
+                    next.push(child);
+                }
+            }
+        }
+        if next.is_empty() {
+            break;
+        }
+        level = next;
+    }
+    wanted.extend(descendants.into_iter().map(Pid::from_u32));
+    wanted
+}
+
 pub fn snapshot(opts: &Options) -> io::Result<Snapshot> {
     let mut rows = endpoints(opts)?;
     if rows.is_empty() {
@@ -346,12 +390,12 @@ pub fn snapshot(opts: &Options) -> io::Result<Snapshot> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let mut infos = if opts.kill && opts.tree {
-        let pids = crate::windows::parents()?
-            .into_keys()
-            .map(Pid::from_u32)
-            .collect::<Vec<_>>();
-        processes(Some(&pids), true)
+    let mut infos = if opts.tree {
+        let mut wanted = tree_process_ids(&pids, &crate::windows::parents()?);
+        if opts.kill {
+            wanted.insert(Pid::from_u32(std::process::id()));
+        }
+        processes(Some(&wanted.into_iter().collect::<Vec<_>>()), opts.kill)
     } else if opts.kill {
         let parents = crate::windows::parents()?;
         let mut wanted: BTreeSet<_> = pids.iter().copied().collect();
@@ -367,8 +411,6 @@ pub fn snapshot(opts: &Options) -> io::Result<Snapshot> {
         }
         wanted.insert(Pid::from_u32(std::process::id()));
         processes(Some(&wanted.into_iter().collect::<Vec<_>>()), true)
-    } else if opts.tree {
-        processes(None, opts.kill)
     } else if !opts.detail && pids.len() > 1 {
         summary_processes(&pids)
     } else {
@@ -387,6 +429,15 @@ pub fn snapshot(opts: &Options) -> io::Result<Snapshot> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tree_scope_includes_relatives_but_excludes_sibling_branches() {
+        let parents = [(1, 0), (2, 1), (3, 2), (4, 2), (5, 3), (6, 5), (7, 4)].into();
+        let ids = tree_process_ids(&[Pid::from_u32(3), Pid::from_u32(5)], &parents);
+        assert_eq!(
+            ids.into_iter().map(Pid::as_u32).collect::<Vec<_>>(),
+            [1, 2, 3, 5, 6]
+        );
+    }
     fn listener(pid: u32, port: u16) -> Endpoint {
         Endpoint {
             port,
