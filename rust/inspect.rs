@@ -94,12 +94,21 @@ pub struct Info {
     pub cmd: Vec<String>,
     pub parent: Option<u32>,
     pub created: u64,
+    pub birth: Option<u64>,
     pub session: Option<u32>,
     pub user: Option<sysinfo::Uid>,
     pub app: Option<&'static str>,
     pub kind: &'static str,
 }
 pub fn processes(pids: Option<&[Pid]>, safety: bool) -> BTreeMap<u32, Info> {
+    let births: BTreeMap<_, _> = if safety {
+        pids.into_iter()
+            .flatten()
+            .filter_map(|p| Some((p.as_u32(), crate::windows::birth(p.as_u32()).ok()?)))
+            .collect()
+    } else {
+        BTreeMap::new()
+    };
     let mut system = System::new();
     let mut refresh = ProcessRefreshKind::nothing()
         .with_cmd(UpdateKind::Always)
@@ -137,6 +146,7 @@ pub fn processes(pids: Option<&[Pid]>, safety: bool) -> BTreeMap<u32, Info> {
                     cmd,
                     parent: p.parent().map(Pid::as_u32),
                     created: p.start_time(),
+                    birth: births.get(&pid.as_u32()).copied(),
                     session: p.session_id().map(Pid::as_u32),
                     user: p.user_id().cloned(),
                     app,
@@ -216,7 +226,28 @@ pub fn snapshot(opts: &Options) -> io::Result<Snapshot> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let infos = if opts.tree || opts.kill {
+    let infos = if opts.kill && opts.tree {
+        let pids = crate::windows::parents()?
+            .into_keys()
+            .map(Pid::from_u32)
+            .collect::<Vec<_>>();
+        processes(Some(&pids), true)
+    } else if opts.kill {
+        let parents = crate::windows::parents()?;
+        let mut wanted: BTreeSet<_> = pids.iter().copied().collect();
+        for p in &pids {
+            if let Some(parent) = parents.get(&p.as_u32()) {
+                wanted.insert(Pid::from_u32(*parent));
+            }
+        }
+        for (pid, parent) in parents {
+            if pids.binary_search(&Pid::from_u32(parent)).is_ok() {
+                wanted.insert(Pid::from_u32(pid));
+            }
+        }
+        wanted.insert(Pid::from_u32(std::process::id()));
+        processes(Some(&wanted.into_iter().collect::<Vec<_>>()), true)
+    } else if opts.tree {
         processes(None, opts.kill)
     } else if pids.is_empty() {
         BTreeMap::new()

@@ -8,7 +8,7 @@ use windows_sys::Win32::Networking::WinSock::{
     SO_EXCLUSIVEADDRUSE, SOL_SOCKET, WSAEACCES, WSAEADDRINUSE, WSAEAFNOSUPPORT, setsockopt,
 };
 
-fn bindable(port: u16, tcp: bool, udp: bool) -> io::Result<bool> {
+pub(crate) fn bindable(port: u16, tcp: bool, udp: bool) -> io::Result<bool> {
     // Hold every successful bind until all requested families and protocols pass.
     let mut bound = Vec::with_capacity(4);
     for address in [

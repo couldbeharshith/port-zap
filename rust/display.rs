@@ -11,7 +11,7 @@ use std::{
 
 type Key = (u16, &'static str, u32, String);
 pub type Groups = BTreeMap<Key, Value>;
-fn safe(text: &str) -> String {
+pub(crate) fn safe(text: &str) -> String {
     text.chars().map(|c|if c.is_control()||matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'|'\u{2028}'|'\u{2029}'|'\u{200b}'..='\u{200f}') {c.escape_default().to_string()}else{c.to_string()}).collect()
 }
 fn command(args: &[String]) -> String {

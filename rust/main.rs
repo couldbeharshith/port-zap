@@ -2,15 +2,17 @@
 compile_error!("Port Zap currently supports Windows x64.");
 
 mod args;
+mod cleanup;
 mod display;
 mod free;
 mod inspect;
+mod windows;
 
 use std::process::ExitCode;
 
 fn inspect_cli(options: &args::Options) -> std::io::Result<ExitCode> {
     if options.kill {
-        return Err(std::io::Error::other("cleanup is pending in the Rust port"));
+        return cleanup::run(options);
     }
     let (send, interrupt) = std::sync::mpsc::channel();
     if options.watch {
