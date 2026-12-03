@@ -2,7 +2,18 @@
 
 Port Zap is a Windows CLI for inspecting local TCP and UDP ports and stopping development servers by project. Run it from the checkout you want to clear before starting your next app.
 
-## Install
+## Build the Windows x64 executable
+
+With Rust 1.89 or newer and the x64 MSVC build tools, run the following from the checkout.
+
+```powershell
+cargo build --release --locked
+.\target\release\pz.exe --help
+```
+
+Run the executable by its full path from the project you want to inspect or clear. Python is required for the reference CLI and the test server fixtures. The Rust executable uses the native Windows APIs for endpoint ownership, process handles and exclusive socket binds.
+
+## Install the Python CLI
 
 From the repository directory, install with Python 3.10 or newer. The package installs the `pz` command and its runtime dependency, `psutil`.
 
@@ -63,6 +74,13 @@ Termination is immediate. Port Zap checks the affected ports afterward and repor
 ```powershell
 py -3 -m pip install -e ".[test]"
 py -3 -m unittest discover -s tests -v
+cargo test --locked
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
 ```
+
+The Rust suite includes the same cleanup scenarios as the Python suite. It runs the compiled CLI against disposable listeners, including a real Uvicorn reload supervisor and worker. Install the Python test extra with the interpreter selected by `py -3` before running Cargo tests.
+
+To measure end-to-end latency, build the release executable and run `py -3 benchmarks/compare.py`. The benchmark alternates Python and Rust invocations against the same loopback server and reports the median and p95 of 20 measured runs per command after warm-up. Timings include Windows process creation.
 
 The Windows integration tests launch disposable loopback listeners. Source files live in `src/` and install as the `port_zap` Python package. Project matching lives in `src/projects.py`, command recognition in `src/processes.py`, and termination policy in `src/safety.py`. The `src/cleanup.py` module handles preview, confirmation, revalidation and port verification. Native Windows calls are confined to `src/windows.py`.

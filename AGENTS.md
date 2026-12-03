@@ -4,6 +4,10 @@ Port Zap (`pz`) is a local Windows CLI for inspecting TCP and UDP endpoints and 
 
 ## Code map
 
+The Windows x64 Rust binary lives in `rust/`. Build with `cargo build --release --locked` and verify with `cargo test --locked`, `cargo fmt --check`, and `cargo clippy --locked --all-targets -- -D warnings`. Install the Python test extra for the real server fixtures before running either suite.
+
+The Rust entry point and parser are in `rust/main.rs` and `rust/args.rs`. Endpoint enumeration, metadata and filtering live in `rust/inspect.rs`, output in `rust/display.rs`, and bind probing in `rust/free.rs`. Project and command verification live in `rust/projects.rs` and `rust/recognition.rs`. Keep cleanup policy in `rust/cleanup.rs` and raw Windows calls in `rust/windows.rs`. Rust CLI integration tests live in `tests/windows_cli.rs`.
+
 | File | Responsibility |
 | --- | --- |
 | `pz.py`, `src/cli.py` | Source and installed entry points, command dispatch, exit handling |

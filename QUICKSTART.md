@@ -1,5 +1,7 @@
 # Port Zap quick guide
 
+For the Rust CLI on Windows x64, build with `cargo build --release --locked` and run `target\release\pz.exe` by its full path from your project. The examples below use `pz` for the executable on PATH.
+
 Run `pz` in PowerShell or Command Prompt. To run directly from a checkout with `psutil` installed, use `py -3 path\to\pz.py` with the same options. Run cleanup from the project you want to clear.
 
 ## Stop development servers
