@@ -23,6 +23,24 @@ fn open(pid: u32, rights: u32) -> io::Result<OwnedHandle> {
     }
     Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
 }
+// A limited query handle is sufficient to label ordinary endpoint owners.
+pub fn image_stem(pid: u32) -> Option<String> {
+    let handle = open(pid, PROCESS_QUERY_LIMITED_INFORMATION).ok()?;
+    let mut path = [0u16; 512];
+    let mut len = path.len() as u32;
+    let ok = unsafe {
+        QueryFullProcessImageNameW(handle.as_raw_handle(), 0, path.as_mut_ptr(), &mut len)
+    };
+    if ok == 0 {
+        return None;
+    }
+    let name = path[..len as usize]
+        .rsplit(|&c| c == u16::from(b'\\'))
+        .next()?;
+    let lower = String::from_utf16(name).ok()?.to_lowercase();
+    Some(lower.strip_suffix(".exe").unwrap_or(&lower).to_owned())
+}
+
 fn creation(handle: HANDLE) -> io::Result<u64> {
     let mut dates = [FILETIME::default(); 4];
     unsafe {

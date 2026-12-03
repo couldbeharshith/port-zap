@@ -281,6 +281,41 @@ pub fn select(opts: &Options, rows: &mut Vec<Endpoint>, infos: &BTreeMap<u32, In
     });
 }
 pub type Snapshot = (Vec<Endpoint>, BTreeMap<u32, Info>);
+fn summary_processes(pids: &[Pid]) -> BTreeMap<u32, Info> {
+    let mut infos = BTreeMap::new();
+    let mut detailed = Vec::new();
+    for &pid in pids {
+        if pid.as_u32() == 0 {
+            continue;
+        }
+        let Some(stem) = crate::windows::image_stem(pid.as_u32()) else {
+            detailed.push(pid);
+            continue;
+        };
+        let kind = recognition::label(&stem, &[]);
+        if recognition::node(&stem)
+            || recognition::python(&stem)
+            || matches!(kind, "Python runtime" | "Uvicorn/FastAPI")
+            || matches!(stem.as_str(), "java" | "javaw")
+        {
+            detailed.push(pid);
+        } else {
+            infos.insert(
+                pid.as_u32(),
+                Info {
+                    stem,
+                    kind,
+                    ..Info::default()
+                },
+            );
+        }
+    }
+    if !detailed.is_empty() {
+        infos.extend(processes(Some(&detailed), false));
+    }
+    infos
+}
+
 pub fn snapshot(opts: &Options) -> io::Result<Snapshot> {
     let mut rows = endpoints(opts)?;
     if rows.is_empty() {
@@ -315,6 +350,8 @@ pub fn snapshot(opts: &Options) -> io::Result<Snapshot> {
         processes(Some(&wanted.into_iter().collect::<Vec<_>>()), true)
     } else if opts.tree {
         processes(None, opts.kill)
+    } else if !opts.detail && pids.len() > 1 {
+        summary_processes(&pids)
     } else {
         processes(Some(&pids), false)
     };
