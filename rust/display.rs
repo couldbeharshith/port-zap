@@ -1,0 +1,247 @@
+use crate::{
+    args::Options,
+    inspect::{Endpoint, Info, Snapshot},
+};
+use chrono::{DateTime, Local};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    io::{self, Write},
+};
+
+type Key = (u16, &'static str, u32, String);
+pub type Groups = BTreeMap<Key, Value>;
+fn safe(text: &str) -> String {
+    text.chars().map(|c|if c.is_control()||matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'|'\u{2028}'|'\u{2029}'|'\u{200b}'..='\u{200f}') {c.escape_default().to_string()}else{c.to_string()}).collect()
+}
+fn command(args: &[String]) -> String {
+    args.iter()
+        .map(|arg| {
+            let quote = arg.is_empty() || arg.contains([' ', '\t']);
+            let mut s = String::new();
+            if quote {
+                s.push('"');
+            }
+            let mut slash = 0;
+            for c in arg.chars() {
+                if c == '\\' {
+                    slash += 1;
+                    continue;
+                }
+                s.extend(std::iter::repeat_n(
+                    '\\',
+                    if c == '"' { 2 * slash + 1 } else { slash },
+                ));
+                slash = 0;
+                s.push(c);
+            }
+            s.extend(std::iter::repeat_n(
+                '\\',
+                if quote { 2 * slash } else { slash },
+            ));
+            if quote {
+                s.push('"');
+            }
+            s
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+fn tree(pid: u32, infos: &BTreeMap<u32, Info>) -> Value {
+    let mut seen = BTreeSet::from([pid]);
+    let mut related = Vec::new();
+    let mut ancestor = pid;
+    for depth in 1..=32 {
+        let Some((parent, info)) = infos
+            .get(&ancestor)
+            .and_then(|i| i.parent)
+            .and_then(|p| Some((p, infos.get(&p)?)))
+        else {
+            break;
+        };
+        if !seen.insert(parent) {
+            break;
+        }
+        related.push(json!({"Relation":"Parent","Depth":depth,"PID":parent,"Process":info.name,"CommandLine":command(&info.cmd)}));
+        ancestor = parent;
+    }
+    let mut queue = VecDeque::from([(pid, 1)]);
+    while let Some((parent, depth)) = queue.pop_front() {
+        if depth > 32 {
+            continue;
+        }
+        for (&child, info) in infos.range(..) {
+            if info.parent == Some(parent) && seen.insert(child) {
+                related.push(json!({"Relation":"Child","Depth":depth,"PID":child,"Process":info.name,"CommandLine":command(&info.cmd)}));
+                queue.push_back((child, depth + 1));
+            }
+        }
+    }
+    json!({"PID":pid,"Process":infos.get(&pid).map(|p|&p.name),"Related":related})
+}
+fn summary(e: &Endpoint, info: &Info) -> Value {
+    let name = if !info.stem.is_empty() {
+        info.stem.as_str()
+    } else if e.pid == 0 {
+        "-"
+    } else {
+        "<unknown>"
+    };
+    json!({"Port":e.port,"Protocol":e.proto,"PID":e.pid,"Process":name,"State":e.state,"Kind":info.kind})
+}
+pub fn show(
+    opts: &Options,
+    (rows, infos): &Snapshot,
+    previous: Option<&Groups>,
+    out: &mut impl Write,
+) -> io::Result<Groups> {
+    let unknown = Info::default();
+    let mut groups = Groups::new();
+    let mut details = Vec::new();
+    let mut owners = BTreeSet::new();
+    let mut ports = BTreeSet::new();
+    for e in rows {
+        ports.insert(e.port);
+        if e.pid != 0 {
+            owners.insert(e.pid);
+        }
+        let info = infos.get(&e.pid).unwrap_or(&unknown);
+        let row = groups
+            .entry((e.port, e.proto, e.pid, e.state.clone()))
+            .or_insert_with(|| summary(e, info));
+        if opts.detail {
+            let mut row = row.clone();
+            let created = if info.created == 0 {
+                None
+            } else {
+                DateTime::from_timestamp(info.created as i64, 0)
+                    .map(|t| t.with_timezone(&Local).to_rfc3339())
+            };
+            row.as_object_mut().unwrap().extend(json!({"LocalAddress":e.local,"RemoteAddress":e.remote,"RemotePort":(e.proto=="TCP").then_some(e.remote_port),"Path":info.exe,"WorkingDirectory":info.cwd,"SessionId":info.session,"ParentPID":info.parent,"Created":created,"CommandLine":(!info.cmd.is_empty()).then(||command(&info.cmd))}).as_object().unwrap().clone());
+            details.push(row);
+        }
+    }
+    let mut opened = Vec::new();
+    let mut closed = Vec::new();
+    if let Some(prev) = previous {
+        opened.extend(
+            groups
+                .iter()
+                .filter_map(|(k, v)| (prev.get(k) != Some(v)).then_some(v)),
+        );
+        closed.extend(
+            prev.iter()
+                .filter_map(|(k, v)| (groups.get(k) != Some(v)).then_some(v)),
+        );
+    }
+    let trees = if opts.tree {
+        owners.iter().map(|p| tree(*p, infos)).collect()
+    } else {
+        Vec::new()
+    };
+    let timestamp = || Local::now().to_rfc3339();
+    if opts.json {
+        let output = if opts.detail {
+            details
+        } else {
+            groups.values().cloned().collect()
+        };
+        if opts.watch || opts.tree {
+            let mut result = json!({"Ports":output,"Timestamp":timestamp()});
+            if opts.watch {
+                result["Opened"] = json!(opened);
+                result["Closed"] = json!(closed);
+            }
+            if opts.tree {
+                result["Trees"] = json!(trees);
+            }
+            writeln!(out, "{result}")?;
+        } else {
+            writeln!(out, "{}", json!(output))?;
+        }
+    } else {
+        if opts.watch {
+            writeln!(
+                out,
+                "{} | refresh {}s | Ctrl+C to stop",
+                timestamp(),
+                opts.interval
+            )?;
+        }
+        if groups.is_empty() {
+            writeln!(out, "No matching endpoints.")?;
+        } else {
+            writeln!(
+                out,
+                " PORT  PROTO      PID  PROCESS                   STATE          TYPE"
+            )?;
+        }
+        for row in groups.values() {
+            writeln!(
+                out,
+                "{:>5}  {:5}  {:>7}  {:24.24}  {:13}  {}",
+                row["Port"],
+                row["Protocol"].as_str().unwrap(),
+                row["PID"],
+                safe(row["Process"].as_str().unwrap()),
+                row["State"].as_str().unwrap(),
+                row["Kind"].as_str().unwrap()
+            )?;
+        }
+        for (label, changes) in [("Opened", opened), ("Closed", closed)] {
+            for row in changes {
+                writeln!(
+                    out,
+                    "{label} {}/{} PID {} ({}) [{}]",
+                    row["Port"],
+                    row["Protocol"].as_str().unwrap(),
+                    row["PID"],
+                    safe(row["Process"].as_str().unwrap()),
+                    row["State"].as_str().unwrap()
+                )?;
+            }
+        }
+        writeln!(
+            out,
+            "{} ports | {} endpoint groups | {} processes",
+            ports.len(),
+            groups.len(),
+            owners.len()
+        )?;
+        for row in details {
+            writeln!(out)?;
+            for (k, v) in row.as_object().unwrap() {
+                writeln!(
+                    out,
+                    "{k}: {}",
+                    safe(
+                        v.as_str()
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| v.to_string())
+                            .as_str()
+                    )
+                )?;
+            }
+        }
+        for tree in trees {
+            writeln!(
+                out,
+                "Tree for {} ({})",
+                safe(tree["Process"].as_str().unwrap_or("<unknown>")),
+                tree["PID"]
+            )?;
+            for related in tree["Related"].as_array().unwrap() {
+                writeln!(
+                    out,
+                    "{}{}: {} ({})",
+                    "  ".repeat(related["Depth"].as_u64().unwrap() as usize),
+                    related["Relation"].as_str().unwrap(),
+                    safe(related["Process"].as_str().unwrap()),
+                    related["PID"]
+                )?;
+            }
+        }
+    }
+    out.flush()?;
+    Ok(groups)
+}
