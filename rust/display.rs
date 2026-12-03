@@ -119,13 +119,34 @@ pub fn show(
             .or_insert_with(|| summary(e, info));
         if opts.detail {
             let mut row = row.clone();
-            let created = if info.created == 0 {
-                None
-            } else {
-                DateTime::from_timestamp(info.created as i64, 0)
-                    .map(|t| t.with_timezone(&Local).to_rfc3339())
-            };
-            row.as_object_mut().unwrap().extend(json!({"LocalAddress":e.local,"RemoteAddress":e.remote,"RemotePort":(e.proto=="TCP").then_some(e.remote_port),"Path":info.exe,"WorkingDirectory":info.cwd,"SessionId":info.session,"ParentPID":info.parent,"Created":created,"CommandLine":(!info.cmd.is_empty()).then(||command(&info.cmd))}).as_object().unwrap().clone());
+            let created = info
+                .birth
+                .and_then(|ticks| {
+                    let micros = i64::try_from(ticks / 10).ok()? - 11_644_473_600_000_000;
+                    DateTime::from_timestamp_micros(micros)
+                })
+                .or_else(|| {
+                    (info.created != 0)
+                        .then(|| DateTime::from_timestamp(info.created as i64, 0))
+                        .flatten()
+                })
+                .map(|t| t.with_timezone(&Local).to_rfc3339());
+            let fields = row.as_object_mut().unwrap();
+            fields.insert("LocalAddress".into(), json!(e.local));
+            fields.insert("RemoteAddress".into(), json!(e.remote));
+            fields.insert(
+                "RemotePort".into(),
+                json!((e.proto == "TCP").then_some(e.remote_port)),
+            );
+            fields.insert("Path".into(), json!(info.exe));
+            fields.insert("WorkingDirectory".into(), json!(info.cwd));
+            fields.insert("SessionId".into(), json!(info.session));
+            fields.insert("ParentPID".into(), json!(info.parent));
+            fields.insert("Created".into(), json!(created));
+            fields.insert(
+                "CommandLine".into(),
+                json!((!info.cmd.is_empty()).then(|| command(&info.cmd))),
+            );
             details.push(row);
         }
     }

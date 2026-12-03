@@ -8,18 +8,28 @@ mod free;
 mod inspect;
 mod windows;
 
-use std::process::ExitCode;
+use std::{
+    io::{self, Write},
+    process::ExitCode,
+};
 
 fn inspect_cli(options: &args::Options) -> std::io::Result<ExitCode> {
+    let (send, interrupt) = std::sync::mpsc::channel();
+    let watching = options.watch;
+    ctrlc::set_handler(move || {
+        if watching {
+            let _ = send.send(());
+        } else {
+            std::process::exit(130);
+        }
+    })
+    .map_err(io::Error::other)?;
+    if options.free {
+        free::run(options, io::stdout().lock())?;
+        return Ok(ExitCode::SUCCESS);
+    }
     if options.kill {
         return cleanup::run(options);
-    }
-    let (send, interrupt) = std::sync::mpsc::channel();
-    if options.watch {
-        ctrlc::set_handler(move || {
-            let _ = send.send(());
-        })
-        .map_err(std::io::Error::other)?;
     }
     run_snapshots(
         options,
@@ -53,30 +63,30 @@ fn run_snapshots(
 }
 
 fn main() -> ExitCode {
-    match args::parse(std::env::args().skip(1)) {
-        Ok(None) => {
-            print!("{}", args::HELP);
-            ExitCode::SUCCESS
-        }
-        Ok(Some(options)) if options.free => match free::run(&options, std::io::stdout().lock()) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("pz: {error}");
-                ExitCode::FAILURE
-            }
-        },
-        Ok(Some(options)) => match inspect_cli(&options) {
-            Ok(code) => code,
-            Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
-            Err(err) => {
-                eprintln!("pz: {err}");
-                ExitCode::FAILURE
-            }
-        },
+    let argv = std::env::args_os()
+        .skip(1)
+        .map(|arg| {
+            arg.into_string()
+                .map_err(|_| "invalid Unicode argument".to_owned())
+        })
+        .collect::<Result<Vec<_>, _>>();
+    let result = match argv.and_then(args::parse) {
+        Ok(None) => io::stdout()
+            .lock()
+            .write_all(args::HELP.as_bytes())
+            .map(|()| ExitCode::SUCCESS),
+        Ok(Some(options)) => inspect_cli(&options),
         Err(error) => {
-            eprintln!("pz: error: {error}");
-            ExitCode::from(2)
+            eprintln!("pz: error: {}", display::safe(&error));
+            return ExitCode::from(2);
+        }
+    };
+    match result {
+        Ok(code) => code,
+        Err(err) if err.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("pz: {}", display::safe(&err.to_string()));
+            ExitCode::FAILURE
         }
     }
 }

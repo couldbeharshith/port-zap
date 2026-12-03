@@ -106,7 +106,7 @@ pub struct Info {
     pub app: Option<&'static str>,
     pub kind: &'static str,
 }
-pub fn processes(pids: Option<&[Pid]>, safety: bool) -> BTreeMap<u32, Info> {
+fn read_processes(pids: Option<&[Pid]>, safety: bool) -> BTreeMap<u32, Info> {
     let births: BTreeMap<_, _> = if safety {
         pids.into_iter()
             .flatten()
@@ -128,13 +128,15 @@ pub fn processes(pids: Option<&[Pid]>, safety: bool) -> BTreeMap<u32, Info> {
         true,
         refresh,
     );
-    let mut infos: BTreeMap<_, _> = system
+    system
         .processes()
         .iter()
+        .filter(|(pid, _)| pid.as_u32() != 0)
         .map(|(pid, p)| {
             let name = p.name().to_string_lossy().into_owned();
             let lower = name.to_lowercase();
             let stem = lower.trim_end_matches(".exe").to_owned();
+            let valid_command = p.cmd().iter().all(|arg| arg.to_str().is_some());
             let cmd = p
                 .cmd()
                 .iter()
@@ -152,7 +154,7 @@ pub fn processes(pids: Option<&[Pid]>, safety: bool) -> BTreeMap<u32, Info> {
                     cmd,
                     parent: p.parent().map(Pid::as_u32),
                     created: p.start_time(),
-                    birth: births.get(&pid.as_u32()).copied(),
+                    birth: births.get(&pid.as_u32()).copied().filter(|_| valid_command),
                     session: p.session_id().map(Pid::as_u32),
                     user: p.user_id().cloned(),
                     app,
@@ -160,7 +162,27 @@ pub fn processes(pids: Option<&[Pid]>, safety: bool) -> BTreeMap<u32, Info> {
                 },
             )
         })
+        .collect()
+}
+
+pub fn processes(pids: Option<&[Pid]>, safety: bool) -> BTreeMap<u32, Info> {
+    let mut infos = read_processes(pids, safety);
+    let missing: BTreeSet<_> = infos
+        .values()
+        .filter_map(|info| {
+            let parent = info.parent?;
+            (recognition::python(&info.stem)
+                && recognition::worker(&info.cmd, parent)
+                && !infos.contains_key(&parent))
+            .then_some(Pid::from_u32(parent))
+        })
         .collect();
+    if !missing.is_empty() {
+        infos.extend(read_processes(
+            Some(&missing.into_iter().collect::<Vec<_>>()),
+            safety,
+        ));
+    }
     let workers = infos
         .iter()
         .filter_map(|(pid, info)| {
@@ -235,7 +257,7 @@ pub fn snapshot(opts: &Options) -> io::Result<Snapshot> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let infos = if opts.kill && opts.tree {
+    let mut infos = if opts.kill && opts.tree {
         let pids = crate::windows::parents()?
             .into_keys()
             .map(Pid::from_u32)
@@ -261,6 +283,13 @@ pub fn snapshot(opts: &Options) -> io::Result<Snapshot> {
     } else {
         processes(Some(&pids), false)
     };
+    if opts.detail && !opts.kill {
+        for pid in pids {
+            if let Some(info) = infos.get_mut(&pid.as_u32()) {
+                info.birth = crate::windows::birth(pid.as_u32()).ok();
+            }
+        }
+    }
     select(opts, &mut rows, &infos);
     Ok((rows, infos))
 }
