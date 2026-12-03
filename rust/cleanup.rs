@@ -85,13 +85,6 @@ struct Protection {
     parents: BTreeMap<u32, u32>,
 }
 impl Protection {
-    fn current() -> io::Result<Self> {
-        let caller_pid = std::process::id();
-        let caller = inspect::processes(Some(&[Pid::from_u32(caller_pid)]), true)
-            .remove(&caller_pid)
-            .ok_or_else(|| io::Error::other("missing caller identity"))?;
-        Self::with_caller(caller)
-    }
     fn with_caller(caller: Info) -> io::Result<Self> {
         let caller_pid = std::process::id();
         let parents = windows::parents()?;
@@ -293,8 +286,21 @@ fn recheck(
 ) -> io::Result<()> {
     let owner = &target.owner;
     let worker = target.worker.as_ref().filter(|_| with_worker);
-    let ctx = Protection::current()?;
-    let infos = metadata(owner.pid, worker.map(|w| w.pid).or(owner.info.parent));
+    let caller_pid = std::process::id();
+    let pids: Vec<_> = [
+        Some(owner.pid),
+        worker.map(|w| w.pid).or(owner.info.parent),
+        Some(caller_pid),
+    ]
+    .into_iter()
+    .flatten()
+    .map(Pid::from_u32)
+    .collect();
+    let mut infos = inspect::processes(Some(&pids), true);
+    let caller = infos
+        .remove(&caller_pid)
+        .ok_or_else(|| io::Error::other("missing caller identity"))?;
+    let ctx = Protection::with_caller(caller)?;
     for proc in std::iter::once(owner).chain(worker) {
         proc.handle.check()?;
         same_identity(&proc.info, infos.get(&proc.pid))?;
