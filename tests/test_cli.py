@@ -80,6 +80,23 @@ class InspectionTests(unittest.TestCase):
         self.assertEqual(after["Opened"], after["Ports"])
         self.assertEqual(after["Closed"], before["Ports"])
 
+    def test_free_skips_occupied_udp_port_missing_from_snapshot(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as occupied:
+            occupied.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            occupied.bind(("127.0.0.1", 0))
+            port = occupied.getsockname()[1]
+            if port == 65535:
+                self.skipTest("OS assigned the last possible port")
+            with (
+                patch("src.ports.endpoints", return_value=[]),
+                redirect_stdout(io.StringIO()) as stdout,
+            ):
+                self.assertEqual(main([str(port), "-free", "-json"]), 0)
+        result = json.loads(stdout.getvalue())
+        self.assertGreater(result["Port"], port)
+        self.assertEqual(result["Protocols"], ["TCP", "UDP"])
+        self.assertIs(result["Available"], True)
+
 
 @unittest.skipUnless(sys.platform == "win32", "Windows endpoint ownership")
 class LocalServerTests(unittest.TestCase):
