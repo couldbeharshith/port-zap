@@ -24,3 +24,4 @@ windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock", "Win32
 
 [dev-dependencies]
 tempfile = "3"
+windows-sys = { version = "0.61", features = ["Win32_System_JobObjects"] }
