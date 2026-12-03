@@ -4,6 +4,7 @@ import argparse
 import json
 import math
 import os
+import shutil
 import socket
 import statistics
 import subprocess
@@ -102,7 +103,7 @@ def invoke(command, directory, args, code=0):
         check=False,
     )
     ms = (time.perf_counter_ns() - start) / 1e6
-    if result.returncode != code:
+    if result.returncode not in (code if isinstance(code, tuple) else (code,)):
         raise RuntimeError(
             f"{args}: {result.returncode}, {result.stdout[-500:]}, {result.stderr[-500:]}"
         )
@@ -235,6 +236,98 @@ def compare(directory, commands, trials, report, only):
                 return [ms]
 
         measure(name, cleanup)
+
+    def inspect_fixture(
+        cmd, *, entry="app.py", flags=(), reload=False, other_project=False, code=0
+    ):
+        with fixture(directory, entry, reload) as (port, pid):
+            cwd = directory / "neighbor" if other_project else directory
+            ms, out = invoke(cmd, cwd, [port, *flags], code)
+            if "-json" in flags:
+                assert any(row["PID"] == pid for row in json.loads(out))
+            elif code == 0:
+                assert f"({pid})".encode() in out
+            else:
+                assert b"No eligible processes." in out
+            return [ms]
+
+    neighbor = directory / "neighbor"
+    neighbor.mkdir()
+    (neighbor / "pyproject.toml").touch()
+    measure(
+        "Other project refusal",
+        lambda cmd: inspect_fixture(cmd, flags=("-dev", "--dry-run"), other_project=True, code=1),
+    )
+    measure(
+        "Uvicorn selector",
+        lambda cmd: inspect_fixture(cmd, flags=("-uvicorn", "-json"), reload=True),
+    )
+    measure(
+        "Exact process preview",
+        lambda cmd: inspect_fixture(
+            cmd, entry="worker.py", flags=("-p", "python.exe", "--dry-run")
+        ),
+    )
+
+    if shutil.which("node"):
+        (directory / "server.js").write_text(
+            "const server=require('node:net').createServer();\n"
+            "server.listen(0,'127.0.0.1',()=>console.log(server.address().port));\n",
+            encoding="utf-8",
+        )
+
+        def node(cmd):
+            with subprocess.Popen(
+                ["node", "server.js"], cwd=directory, stdout=subprocess.PIPE, text=True
+            ) as server:
+                try:
+                    port = str(int(server.stdout.readline()))
+                    ms, out = invoke(cmd, directory, [port, "-node", "-json"])
+                    assert [(row["PID"], row["Kind"]) for row in json.loads(out)] == [
+                        (server.pid, "Node app")
+                    ]
+                    return [ms]
+                finally:
+                    server.terminate()
+
+        measure("Node selector", node)
+
+    def batch(cmd):
+        with fixture(directory) as (a, pa), fixture(directory) as (b, pb):
+            ms, out = invoke(cmd, directory, [a, b, "-dev", "-k", "-f"])
+            for port, pid in ((a, pa), (b, pb)):
+                assert f"{port}/TCP: available".encode() in out and not psutil.pid_exists(pid)
+            return [ms]
+
+    measure("Two-server dev cleanup", batch)
+
+    def established(cmd):
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            client = (
+                "import socket,time; s=socket.create_connection(('127.0.0.1',"
+                f"{listener.getsockname()[1]})); print(s.getsockname()[1],flush=True); time.sleep(90)"
+            )
+            with subprocess.Popen(
+                [sys._base_executable, "-c", client],
+                cwd=directory,
+                stdout=subprocess.PIPE,
+                text=True,
+            ) as child:
+                try:
+                    with listener.accept()[0]:
+                        port = str(int(child.stdout.readline()))
+                        ms, out = invoke(
+                            cmd, directory, [port, "-p", "python*", "-e", "-k", "-f"], (0, 1)
+                        )
+                        assert child.wait(timeout=3) == 1 and f"({child.pid})".encode() in out
+                        return [ms]
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+
+    measure("Established TCP cleanup", established)
 
     def console(cmd, answer):
         with fixture(directory) as (port, pid):
