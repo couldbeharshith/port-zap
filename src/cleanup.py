@@ -100,6 +100,8 @@ def verify(checked):
 
 
 def plan_targets(options, windows, rows, infos, scope, handles):
+    if not rows:
+        return [], False
     by_pid = defaultdict(set)
     for endpoint in rows:
         by_pid[endpoint.pid].add(endpoint)

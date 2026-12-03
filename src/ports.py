@@ -66,9 +66,9 @@ class Endpoint:
         return self.port, self.proto, self.pid, self.state
 
 
-def endpoints():
+def endpoints(kind="inet"):
     rows = set()
-    for conn in psutil.net_connections(kind="inet"):
+    for conn in psutil.net_connections(kind=kind):
         if not conn.laddr or not conn.laddr.port:
             continue
         udp = conn.type == socket.SOCK_DGRAM
@@ -115,7 +115,7 @@ def runtime_matches(options, name, kind):
 def snapshot(options):
     infos, selected = {}, []
     wanted = protocols(options)
-    for endpoint in endpoints():
+    for endpoint in endpoints(wanted[0].lower() if len(wanted) == 1 else "inet"):
         if endpoint.proto not in wanted or (options.ports and endpoint.port not in options.ports):
             continue
         if options.range and not options.range[0] <= endpoint.port <= options.range[1]:
