@@ -135,7 +135,7 @@ fn read_processes(pids: Option<&[Pid]>, safety: bool) -> BTreeMap<u32, Info> {
         .map(|(pid, p)| {
             let name = p.name().to_string_lossy().into_owned();
             let lower = name.to_lowercase();
-            let stem = lower.trim_end_matches(".exe").to_owned();
+            let stem = lower.strip_suffix(".exe").unwrap_or(&lower).to_owned();
             let valid_command = p.cmd().iter().all(|arg| arg.to_str().is_some());
             let cmd = p
                 .cmd()
@@ -150,7 +150,7 @@ fn read_processes(pids: Option<&[Pid]>, safety: bool) -> BTreeMap<u32, Info> {
                     name,
                     stem,
                     exe: p.exe().map(Into::into),
-                    cwd: p.cwd().map(Into::into),
+                    cwd: p.cwd().map(|dir| dir.components().collect()),
                     cmd,
                     parent: p.parent().map(Pid::as_u32),
                     created: p.start_time(),
@@ -212,10 +212,10 @@ const DEV_PORTS: &[u16] = &[
     9090, 9092, 9200, 9229, 9411, 11211, 15672, 27017,
 ];
 pub fn select(opts: &Options, rows: &mut Vec<Endpoint>, infos: &BTreeMap<u32, Info>) {
-    let pattern = opts
-        .process
-        .as_ref()
-        .map(|p| p.to_lowercase().trim_end_matches(".exe").to_owned());
+    let pattern = opts.process.as_ref().map(|p| {
+        let lower = p.to_lowercase();
+        lower.strip_suffix(".exe").unwrap_or(&lower).to_owned()
+    });
     let glob = pattern.as_ref().and_then(|p| glob::Pattern::new(p).ok());
     let unknown = Info::default();
     rows.retain(|row| {
@@ -241,7 +241,7 @@ pub fn select(opts: &Options, rows: &mut Vec<Endpoint>, infos: &BTreeMap<u32, In
             })
             && (!opts.dev
                 || !info.kind.is_empty()
-                || DEV_PORTS.contains(&row.port)
+                || DEV_PORTS.binary_search(&row.port).is_ok()
                 || (opts.kill && !opts.ports.is_empty()))
     });
 }

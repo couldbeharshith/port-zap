@@ -161,3 +161,25 @@ pub fn services() -> io::Result<BTreeSet<u32>> {
         }
     }
 }
+
+pub fn set_exclusive(socket: &socket2::Socket) -> io::Result<()> {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Networking::WinSock::{
+        SO_EXCLUSIVEADDRUSE, SOL_SOCKET, WSAGetLastError, setsockopt,
+    };
+    let enabled = 1i32;
+    // Winsock copies this DWORD while the borrowed socket is live.
+    let status = unsafe {
+        setsockopt(
+            socket.as_raw_socket() as usize,
+            SOL_SOCKET,
+            SO_EXCLUSIVEADDRUSE,
+            (&raw const enabled).cast(),
+            size_of_val(&enabled) as i32,
+        )
+    };
+    if status != 0 {
+        return Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }));
+    }
+    Ok(())
+}

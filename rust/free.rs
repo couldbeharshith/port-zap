@@ -3,10 +3,7 @@ use serde_json::json;
 use socket2::{Domain, Socket, Type};
 use std::io::{self, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::os::windows::io::AsRawSocket;
-use windows_sys::Win32::Networking::WinSock::{
-    SO_EXCLUSIVEADDRUSE, SOL_SOCKET, WSAEACCES, WSAEADDRINUSE, WSAEAFNOSUPPORT, setsockopt,
-};
+use windows_sys::Win32::Networking::WinSock::{WSAEACCES, WSAEADDRINUSE, WSAEAFNOSUPPORT};
 
 pub(crate) fn bindable(port: u16, tcp: bool, udp: bool) -> io::Result<bool> {
     // Hold every successful bind until all requested families and protocols pass.
@@ -29,20 +26,7 @@ pub(crate) fn bindable(port: u16, tcp: bool, udp: bool) -> io::Result<bool> {
             if address.is_ipv6() {
                 socket.set_only_v6(true)?;
             }
-            let enabled = 1i32;
-            // Winsock copies the DWORD during this call. The socket owns the live handle.
-            let status = unsafe {
-                setsockopt(
-                    socket.as_raw_socket() as usize,
-                    SOL_SOCKET,
-                    SO_EXCLUSIVEADDRUSE,
-                    (&raw const enabled).cast(),
-                    size_of_val(&enabled) as i32,
-                )
-            };
-            if status != 0 {
-                return Err(io::Error::last_os_error());
-            }
+            crate::windows::set_exclusive(&socket)?;
             let probe = socket.bind(&address.into()).and_then(|()| {
                 if kind == Type::STREAM {
                     socket.listen(1)
