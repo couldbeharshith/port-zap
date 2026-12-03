@@ -183,3 +183,9 @@ pub fn set_exclusive(socket: &socket2::Socket) -> io::Result<()> {
     }
     Ok(())
 }
+
+pub fn interactive_input() -> bool {
+    use windows_sys::Win32::System::Console::GetConsoleMode;
+    let mut mode = 0;
+    unsafe { GetConsoleMode(io::stdin().as_raw_handle(), &mut mode) != 0 }
+}

@@ -8,7 +8,7 @@ use port_zap::{projects, recognition};
 use std::{
     collections::{BTreeMap, BTreeSet},
     env,
-    io::{self, IsTerminal, Write},
+    io::{self, Write},
     path::{Path, PathBuf},
     process::ExitCode,
     time::Duration,
@@ -395,7 +395,7 @@ pub fn run(opts: &Options) -> io::Result<ExitCode> {
         return Ok(ExitCode::from(failed as u8));
     }
     if !opts.force {
-        if !io::stdin().is_terminal() {
+        if !windows::interactive_input() {
             return Err(io::Error::other(
                 "confirmation requires a terminal; use --dry-run or explicitly add -f",
             ));

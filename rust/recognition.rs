@@ -234,7 +234,10 @@ mod tests {
     }
     #[test]
     fn exact_reload_parent() {
-        let mut cmd=["python","-B","-c","from multiprocessing.spawn import spawn_main; spawn_main(parent_pid=123, pipe_handle=52)","--multiprocessing-fork"].map(String::from).to_vec();
+        let bootstrap = "from multiprocessing.spawn import spawn_main; spawn_main(parent_pid=123, pipe_handle=52)";
+        let mut cmd = ["python", "-B", "-c", bootstrap, "--multiprocessing-fork"]
+            .map(String::from)
+            .to_vec();
         assert!(worker(&cmd, 123));
         assert!(!worker(&cmd, 12));
         cmd.push("extra".into());

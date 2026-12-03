@@ -64,7 +64,13 @@ impl Server {
                 "--reload",
             ]);
         } else {
-            fs::write(dir.join(entry),"import socket, time\nwith socket.socket() as s:\n    s.bind(('127.0.0.1', 0))\n    s.listen()\n    time.sleep(90)\n").unwrap();
+            let server = r#"import socket, time
+with socket.socket() as listener:
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    time.sleep(90)
+"#;
+            fs::write(dir.join(entry), server).unwrap();
             cmd.arg(entry);
         }
         let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
