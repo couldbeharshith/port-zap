@@ -37,6 +37,25 @@ fn matches_port(opts: &Options, port: u16) -> bool {
         && opts.range.is_none_or(|(lo, hi)| (lo..=hi).contains(&port))
 }
 pub fn endpoints(opts: &Options) -> io::Result<Vec<Endpoint>> {
+    if (opts.listen && !opts.established) || (opts.dev && opts.kill) {
+        let mut rows = Vec::new();
+        crate::windows::visit_listeners(|port, pid, local| {
+            if matches_port(opts, port) {
+                rows.push(Endpoint {
+                    port,
+                    proto: "TCP",
+                    pid,
+                    state: "Listen".into(),
+                    local: local.to_string(),
+                    remote: String::new(),
+                    remote_port: 0,
+                });
+            }
+        })?;
+        rows.sort_unstable();
+        rows.dedup();
+        return Ok(rows);
+    }
     let sockets = net::iterate_sockets_info(Families::IPV4 | Families::IPV6, protocols(opts))
         .map_err(io::Error::other)?;
     let mut rows = Vec::new();

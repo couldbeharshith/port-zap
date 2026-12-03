@@ -207,3 +207,77 @@ pub fn interactive_input() -> bool {
     let mut mode = 0;
     unsafe { GetConsoleMode(io::stdin().as_raw_handle(), &mut mode) != 0 }
 }
+pub fn visit_listeners(mut visit: impl FnMut(u16, u32, std::net::IpAddr)) -> io::Result<()> {
+    use windows_sys::Win32::{
+        NetworkManagement::IpHelper::{
+            GetExtendedTcpTable, MIB_TCP_STATE_LISTEN, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID,
+            TCP_TABLE_OWNER_PID_LISTENER,
+        },
+        Networking::WinSock::{AF_INET, AF_INET6},
+    };
+
+    // Both OWNER_PID tables have a DWORD count followed by DWORD-aligned rows.
+    // Start large enough for typical desktops and reuse the buffer for IPv6.
+    let mut storage = vec![0u32; 1024];
+    for family in [AF_INET, AF_INET6] {
+        loop {
+            let mut bytes =
+                u32::try_from(size_of_val(storage.as_slice())).map_err(io::Error::other)?;
+            let status = unsafe {
+                GetExtendedTcpTable(
+                    storage.as_mut_ptr().cast(),
+                    &mut bytes,
+                    0,
+                    family.into(),
+                    TCP_TABLE_OWNER_PID_LISTENER,
+                    0,
+                )
+            };
+            if status == ERROR_INSUFFICIENT_BUFFER
+                && bytes as usize > size_of_val(storage.as_slice())
+            {
+                storage.resize((bytes as usize).div_ceil(4), 0);
+                continue;
+            }
+            if status != ERROR_SUCCESS {
+                return Err(io::Error::from_raw_os_error(status as i32));
+            }
+            let count = storage[0] as usize;
+            let data = &storage[1..];
+            macro_rules! rows {
+                ($ty:ty) => {{
+                    if count > size_of_val(data) / size_of::<$ty>() {
+                        return Err(io::Error::other("invalid listener table length"));
+                    }
+                    // The supplied Windows row types consist solely of bytes and DWORDs.
+                    unsafe { std::slice::from_raw_parts(data.as_ptr().cast::<$ty>(), count) }
+                }};
+            }
+            if family == AF_INET {
+                for row in rows!(MIB_TCPROW_OWNER_PID) {
+                    if row.dwState != MIB_TCP_STATE_LISTEN as u32 {
+                        continue;
+                    }
+                    visit(
+                        u16::from_be(row.dwLocalPort as u16),
+                        row.dwOwningPid,
+                        row.dwLocalAddr.to_ne_bytes().into(),
+                    );
+                }
+            } else {
+                for row in rows!(MIB_TCP6ROW_OWNER_PID) {
+                    if row.dwState != MIB_TCP_STATE_LISTEN as u32 {
+                        continue;
+                    }
+                    visit(
+                        u16::from_be(row.dwLocalPort as u16),
+                        row.dwOwningPid,
+                        row.ucLocalAddr.into(),
+                    );
+                }
+            }
+            break;
+        }
+    }
+    Ok(())
+}
