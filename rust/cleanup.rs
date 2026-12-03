@@ -15,7 +15,68 @@ use std::{
 };
 use sysinfo::Pid;
 
-const PROTECTED: &str = "idle|system|registry|smss|csrss|wininit|winlogon|services|lsass|lsaiso|svchost|fontdrvhost|dwm|audiodg|msmpeng|securityhealthservice|sgrmbroker|sihost|explorer|cmd|conhost|openconsole|windowsterminal|pwsh|powershell|powershell_ise|bash|wsl|wslhost|wslrelay|vmmem|vmmemwsl|vmcompute|vmwp|code|cursor|devenv|rider64|idea64|pycharm64|codex|chatgpt|chrome|msedge|firefox|brave|opera|msedgewebview2|ssh|sshd|ssh-agent|tailscaled|onedrive|dllhost|rundll32|taskhostw|runtimebroker|secure system|memory compression|docker desktop";
+const PROTECTED: &[&str] = &[
+    "audiodg",
+    "bash",
+    "brave",
+    "chatgpt",
+    "chrome",
+    "cmd",
+    "code",
+    "codex",
+    "conhost",
+    "csrss",
+    "cursor",
+    "devenv",
+    "dllhost",
+    "docker desktop",
+    "dwm",
+    "explorer",
+    "firefox",
+    "fontdrvhost",
+    "idea64",
+    "idle",
+    "lsaiso",
+    "lsass",
+    "memory compression",
+    "msedge",
+    "msedgewebview2",
+    "msmpeng",
+    "onedrive",
+    "openconsole",
+    "opera",
+    "powershell",
+    "powershell_ise",
+    "pwsh",
+    "pycharm64",
+    "registry",
+    "rider64",
+    "rundll32",
+    "runtimebroker",
+    "secure system",
+    "securityhealthservice",
+    "services",
+    "sgrmbroker",
+    "sihost",
+    "smss",
+    "ssh",
+    "ssh-agent",
+    "sshd",
+    "svchost",
+    "system",
+    "tailscaled",
+    "taskhostw",
+    "vmcompute",
+    "vmmem",
+    "vmmemwsl",
+    "vmwp",
+    "windowsterminal",
+    "wininit",
+    "winlogon",
+    "wsl",
+    "wslhost",
+    "wslrelay",
+];
 
 struct Protection {
     caller: Info,
@@ -79,7 +140,7 @@ fn eligible(
     let system = projects::local(Path::new(
         &env::var_os("SystemRoot").ok_or_else(|| io::Error::other("missing system directory"))?,
     ))?;
-    if PROTECTED.split('|').any(|n| n == i.stem)
+    if PROTECTED.binary_search(&i.stem.as_str()).is_ok()
         || recognition::shared(&i.stem).is_some()
         || exe.starts_with(system)
         || exe.components().any(|p| {
@@ -265,6 +326,10 @@ pub fn run(opts: &Options) -> io::Result<ExitCode> {
         display::show(opts, &snapshot, None, &mut out)?;
     }
     let (rows, infos) = snapshot;
+    if rows.is_empty() {
+        writeln!(out, "No eligible processes.")?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let mut owners = BTreeMap::<_, Vec<_>>::new();
     for e in rows {
         owners.entry(e.pid).or_default().push(e);

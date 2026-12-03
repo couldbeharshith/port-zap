@@ -6,13 +6,20 @@ use chrono::{DateTime, Local};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
 };
 
 type Key = (u16, &'static str, u32, String);
 pub type Groups = BTreeMap<Key, Value>;
 pub(crate) fn safe(text: &str) -> String {
-    text.chars().map(|c|if c.is_control()||matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'|'\u{2028}'|'\u{2029}'|'\u{200b}'..='\u{200f}') {c.escape_default().to_string()}else{c.to_string()}).collect()
+    let mut output = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\'' | '"' | '\\' => output.push(c),
+            _ => output.extend(c.escape_debug()),
+        }
+    }
+    output
 }
 fn command(args: &[String]) -> String {
     args.iter()
@@ -47,7 +54,7 @@ fn command(args: &[String]) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
-fn tree(pid: u32, infos: &BTreeMap<u32, Info>) -> Value {
+fn tree(pid: u32, infos: &BTreeMap<u32, Info>, children: &BTreeMap<u32, Vec<u32>>) -> Value {
     let mut seen = BTreeSet::from([pid]);
     let mut related = Vec::new();
     let mut ancestor = pid;
@@ -70,8 +77,9 @@ fn tree(pid: u32, infos: &BTreeMap<u32, Info>) -> Value {
         if depth > 32 {
             continue;
         }
-        for (&child, info) in infos.range(..) {
-            if info.parent == Some(parent) && seen.insert(child) {
+        for &child in children.get(&parent).into_iter().flatten() {
+            if seen.insert(child) {
+                let info = &infos[&child];
                 related.push(json!({"Relation":"Child","Depth":depth,"PID":child,"Process":info.name,"CommandLine":command(&info.cmd)}));
                 queue.push_back((child, depth + 1));
             }
@@ -135,7 +143,13 @@ pub fn show(
         );
     }
     let trees = if opts.tree {
-        owners.iter().map(|p| tree(*p, infos)).collect()
+        let mut children = BTreeMap::<_, Vec<_>>::new();
+        for (&pid, info) in infos {
+            if let Some(parent) = info.parent {
+                children.entry(parent).or_default().push(pid);
+            }
+        }
+        owners.iter().map(|p| tree(*p, infos, &children)).collect()
     } else {
         Vec::new()
     };
@@ -161,6 +175,9 @@ pub fn show(
         }
     } else {
         if opts.watch {
+            if io::stdout().is_terminal() {
+                write!(out, "\x1b[2J\x1b[H")?;
+            }
             writeln!(
                 out,
                 "{} | refresh {}s | Ctrl+C to stop",

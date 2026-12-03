@@ -37,10 +37,11 @@ fn matches_port(opts: &Options, port: u16) -> bool {
         && opts.range.is_none_or(|(lo, hi)| (lo..=hi).contains(&port))
 }
 pub fn endpoints(opts: &Options) -> io::Result<Vec<Endpoint>> {
-    let sockets = net::get_sockets_info(Families::IPV4 | Families::IPV6, protocols(opts))
+    let sockets = net::iterate_sockets_info(Families::IPV4 | Families::IPV6, protocols(opts))
         .map_err(io::Error::other)?;
     let mut rows = Vec::new();
     for sock in sockets {
+        let sock = sock.map_err(io::Error::other)?;
         let port = sock.local_port();
         if !matches_port(opts, port) {
             continue;
@@ -50,7 +51,8 @@ pub fn endpoints(opts: &Options) -> io::Result<Vec<Endpoint>> {
             ProtocolSocketInfo::Udp(_) => ("UDP", "Bound".to_owned(), String::new(), 0),
             ProtocolSocketInfo::Tcp(t) => {
                 let state = match t.state {
-                    net::TcpState::SynReceived => "SynRcvd".into(),
+                    net::TcpState::SynReceived => "SynRecv".into(),
+                    net::TcpState::Closed => "Close".into(),
                     s => format!("{s:?}"),
                 };
                 let has_peer = t.state != net::TcpState::Listen && t.remote_port != 0;
@@ -224,6 +226,9 @@ pub fn select(opts: &Options, rows: &mut Vec<Endpoint>, infos: &BTreeMap<u32, In
 pub type Snapshot = (Vec<Endpoint>, BTreeMap<u32, Info>);
 pub fn snapshot(opts: &Options) -> io::Result<Snapshot> {
     let mut rows = endpoints(opts)?;
+    if rows.is_empty() {
+        return Ok((rows, BTreeMap::new()));
+    }
     let pids: Vec<_> = rows
         .iter()
         .map(|r| Pid::from_u32(r.pid))
@@ -253,8 +258,6 @@ pub fn snapshot(opts: &Options) -> io::Result<Snapshot> {
         processes(Some(&wanted.into_iter().collect::<Vec<_>>()), true)
     } else if opts.tree {
         processes(None, opts.kill)
-    } else if pids.is_empty() {
-        BTreeMap::new()
     } else {
         processes(Some(&pids), false)
     };
