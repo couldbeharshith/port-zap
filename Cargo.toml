@@ -9,7 +9,18 @@ publish = false
 name = "pz"
 path = "rust/main.rs"
 
+[lib]
+path = "rust/lib.rs"
+
 [dependencies]
+chrono = "0.4"
+ctrlc = "3"
+glob = "0.3"
+netstat2 = "0.11"
 serde_json = "1"
 socket2 = "0.6"
+sysinfo = { version = "=0.37.2", default-features = false, features = ["system"] }
 windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock"] }
+
+[dev-dependencies]
+tempfile = "3"
