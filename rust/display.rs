@@ -11,6 +11,19 @@ use std::{
 
 type Key = (u16, &'static str, u32, String);
 pub type Groups = BTreeMap<Key, Value>;
+#[derive(serde::Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct Frame<'a> {
+    timestamp: String,
+    ports: &'a [&'a Value],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    opened: Option<&'a [&'a Value]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    closed: Option<&'a [&'a Value]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trees: Option<&'a [Value]>,
+}
+
 pub(crate) fn safe(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     for c in text.chars() {
@@ -176,24 +189,24 @@ pub fn show(
     };
     let timestamp = || Local::now().to_rfc3339();
     if opts.json {
-        let output = if opts.detail {
-            details
+        let ports: Vec<_> = if opts.detail {
+            details.iter().collect()
         } else {
-            groups.values().cloned().collect()
+            groups.values().collect()
         };
         if opts.watch || opts.tree {
-            let mut result = json!({"Ports":output,"Timestamp":timestamp()});
-            if opts.watch {
-                result["Opened"] = json!(opened);
-                result["Closed"] = json!(closed);
-            }
-            if opts.tree {
-                result["Trees"] = json!(trees);
-            }
-            writeln!(out, "{result}")?;
+            let frame = Frame {
+                timestamp: timestamp(),
+                ports: &ports,
+                opened: opts.watch.then_some(&opened),
+                closed: opts.watch.then_some(&closed),
+                trees: opts.tree.then_some(&trees),
+            };
+            serde_json::to_writer(&mut *out, &frame)?;
         } else {
-            writeln!(out, "{}", json!(output))?;
+            serde_json::to_writer(&mut *out, &ports)?;
         }
+        writeln!(out)?;
     } else {
         if opts.watch {
             if io::stdout().is_terminal() {

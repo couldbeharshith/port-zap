@@ -39,7 +39,7 @@ fn inspect_cli(options: &args::Options) -> std::io::Result<ExitCode> {
                 .recv_timeout(std::time::Duration::from_secs(options.interval))
                 .is_ok()
         },
-        &mut std::io::stdout().lock(),
+        &mut io::BufWriter::new(io::stdout().lock()),
     )
 }
 
