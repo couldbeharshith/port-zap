@@ -62,6 +62,24 @@ class InspectionTests(unittest.TestCase):
             [(8000, 101), (8002, 102)],
         )
 
+    def test_watch_json_reports_owner_changes_and_returns_130_on_interrupt(self):
+        old = Endpoint(8000, "TCP", 101, "Listen", "127.0.0.1", "", 0)
+        new = replace(old, pid=102)
+        first = ([old, replace(old, local="::1")], {101: {"stem": "python"}})
+        second = ([new], {102: {"stem": "node"}})
+        with (
+            patch("src.ports.snapshot", side_effect=[first, second]),
+            patch("src.cli.time.sleep", side_effect=[None, KeyboardInterrupt]),
+            redirect_stdout(io.StringIO()) as stdout,
+        ):
+            self.assertEqual(main(["-w", "-json"]), 130)
+        before, after = map(json.loads, stdout.getvalue().splitlines())
+        self.assertEqual([row["PID"] for row in before["Ports"]], [101])
+        self.assertEqual([row["PID"] for row in after["Ports"]], [102])
+        self.assertEqual((before["Opened"], before["Closed"]), ([], []))
+        self.assertEqual(after["Opened"], after["Ports"])
+        self.assertEqual(after["Closed"], before["Ports"])
+
 
 @unittest.skipUnless(sys.platform == "win32", "Windows endpoint ownership")
 class LocalServerTests(unittest.TestCase):
