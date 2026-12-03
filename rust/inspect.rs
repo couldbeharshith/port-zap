@@ -399,6 +399,54 @@ pub fn snapshot(opts: &Options) -> io::Result<Snapshot> {
 mod tests {
     use super::*;
     #[test]
+    fn socket_tables_report_real_ipv4_and_ipv6_owners_and_peers() {
+        use std::net::{TcpListener, TcpStream, UdpSocket};
+        for address in ["127.0.0.1", "::1"] {
+            let listener = match TcpListener::bind((address, 0)) {
+                Err(err)
+                    if address == "::1" && matches!(err.raw_os_error(), Some(10047 | 10049)) =>
+                {
+                    continue;
+                }
+                result => result.unwrap(),
+            };
+            let port = listener.local_addr().unwrap().port();
+            let client = TcpStream::connect((address, port)).unwrap();
+            let (_peer, remote) = listener.accept().unwrap();
+            let udp = UdpSocket::bind((address, 0)).unwrap();
+            let udp_port = udp.local_addr().unwrap().port();
+            let mut opts = Options {
+                ports: [port, udp_port].into(),
+                ..Options::default()
+            };
+            let rows = endpoints(&opts).unwrap();
+            let our_row = |r: &&Endpoint| r.pid == std::process::id() && r.local == address;
+            assert!(
+                rows.iter()
+                    .filter(our_row)
+                    .any(|r| r.port == udp_port && r.state == "Bound" && r.proto == "UDP")
+            );
+            assert!(
+                rows.iter()
+                    .filter(our_row)
+                    .any(|r| r.port == port && r.state == "Listen" && r.remote.is_empty())
+            );
+            opts.established = true;
+            let rows = endpoints(&opts).unwrap();
+            assert!(
+                rows.iter()
+                    .all(|r| r.proto == "TCP" && r.state == "Established")
+            );
+            assert!(
+                rows.iter().filter(our_row).any(|r| r.port == port
+                    && r.remote == address
+                    && r.remote_port == remote.port())
+            );
+            assert_eq!(client.local_addr().unwrap(), remote);
+        }
+    }
+
+    #[test]
     fn tree_scope_includes_relatives_but_excludes_sibling_branches() {
         let parents = [(1, 0), (2, 1), (3, 2), (4, 2), (5, 3), (6, 5), (7, 4)].into();
         let ids = tree_process_ids(&[Pid::from_u32(3), Pid::from_u32(5)], &parents);
