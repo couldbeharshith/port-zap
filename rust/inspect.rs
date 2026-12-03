@@ -1,7 +1,5 @@
 use crate::args::Options;
-use netstat2::{
-    self as net, AddressFamilyFlags as Families, ProtocolFlags as Protocols, ProtocolSocketInfo,
-};
+use crate::windows::{self, SocketTable};
 use port_zap::recognition;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -20,15 +18,11 @@ pub struct Endpoint {
     pub remote: String,
     pub remote_port: u16,
 }
-fn protocols(opts: &Options) -> Protocols {
-    let mut protocols = Protocols::empty();
-    if opts.tcp || !opts.udp {
-        protocols |= Protocols::TCP;
-    }
-    if (opts.udp || !opts.tcp) && !(opts.listen || opts.established) {
-        protocols |= Protocols::UDP;
-    }
-    protocols
+fn protocols(opts: &Options) -> (bool, bool) {
+    (
+        opts.tcp || !opts.udp,
+        (opts.udp || !opts.tcp) && !(opts.listen || opts.established || (opts.kill && opts.dev)),
+    )
 }
 
 fn matches_port(opts: &Options, port: u16) -> bool {
@@ -37,73 +31,48 @@ fn matches_port(opts: &Options, port: u16) -> bool {
         && opts.range.is_none_or(|(lo, hi)| (lo..=hi).contains(&port))
 }
 pub fn endpoints(opts: &Options) -> io::Result<Vec<Endpoint>> {
-    if (opts.listen && !opts.established) || (opts.dev && opts.kill) {
-        let mut rows = Vec::new();
-        crate::windows::visit_listeners(|port, pid, local| {
-            if matches_port(opts, port) {
-                rows.push(Endpoint {
-                    port,
-                    proto: "TCP",
-                    pid,
-                    state: "Listen".into(),
-                    local: local.to_string(),
-                    remote: String::new(),
-                    remote_port: 0,
-                });
-            }
-        })?;
-        rows.sort_unstable();
-        rows.dedup();
-        return Ok(rows);
-    }
-    let sockets = net::iterate_sockets_info(Families::IPV4 | Families::IPV6, protocols(opts))
-        .map_err(io::Error::other)?;
+    let (tcp, udp) = protocols(opts);
     let mut rows = Vec::new();
-    for sock in sockets {
-        let sock = sock.map_err(io::Error::other)?;
-        let port = sock.local_port();
-        if !matches_port(opts, port) {
-            continue;
+    let mut collect = |r: windows::SocketRow| {
+        if !matches_port(opts, r.port) {
+            return;
         }
-        let local = sock.local_addr().to_string();
-        let (proto, state, remote, remote_port) = match sock.protocol_socket_info {
-            ProtocolSocketInfo::Udp(_) => ("UDP", "Bound".to_owned(), String::new(), 0),
-            ProtocolSocketInfo::Tcp(t) => {
-                let state = match t.state {
-                    net::TcpState::SynReceived => "SynRecv".into(),
-                    net::TcpState::Closed => "Close".into(),
-                    s => format!("{s:?}"),
-                };
-                let has_peer = t.state != net::TcpState::Listen && t.remote_port != 0;
-                (
-                    "TCP",
-                    state,
-                    if has_peer {
-                        t.remote_addr.to_string()
-                    } else {
-                        String::new()
-                    },
-                    if has_peer { t.remote_port } else { 0 },
-                )
+        let selected = match r.state {
+            "Listen" => !opts.established || opts.listen,
+            "Established" => {
+                !(opts.kill && opts.dev) && (opts.established || (!opts.kill && !opts.listen))
             }
+            "Bound" => udp,
+            _ => !(opts.listen || opts.established || opts.kill),
         };
-        if (opts.listen || opts.established)
-            && !(opts.listen && state == "Listen" || opts.established && state == "Established")
-            || opts.kill
-                && ((opts.dev && state != "Listen")
-                    || (!opts.established && state != "Listen" && state != "Bound"))
-        {
-            continue;
+        if selected {
+            let (remote, remote_port) = r
+                .remote
+                .map_or_else(|| (String::new(), 0), |(ip, port)| (ip.to_string(), port));
+            rows.push(Endpoint {
+                port: r.port,
+                proto: if r.state == "Bound" { "UDP" } else { "TCP" },
+                pid: r.pid,
+                state: r.state.to_owned(),
+                local: r.local.to_string(),
+                remote,
+                remote_port,
+            });
         }
-        rows.push(Endpoint {
-            port,
-            proto,
-            pid: sock.associated_pids.first().copied().unwrap_or_default(),
-            state,
-            local,
-            remote,
-            remote_port,
-        });
+    };
+    if tcp {
+        let table = if (opts.kill && opts.dev) || (!opts.established && (opts.listen || opts.kill))
+        {
+            SocketTable::Listeners
+        } else if opts.established && !opts.listen {
+            SocketTable::Connections
+        } else {
+            SocketTable::Tcp
+        };
+        windows::visit_sockets(table, &mut collect)?;
+    }
+    if udp {
+        windows::visit_sockets(SocketTable::Udp, collect)?;
     }
     rows.sort_unstable();
     rows.dedup();
@@ -464,7 +433,7 @@ mod tests {
             "-json",
         ];
         let opts = crate::args::parse(args.map(String::from)).unwrap().unwrap();
-        assert_eq!(protocols(&opts), Protocols::TCP);
+        assert_eq!(protocols(&opts), (true, false));
         assert!(process_glob("p**[yt]*").unwrap().matches("python"));
         assert!(process_glob("worker*[").unwrap().matches("worker["));
         let mut rows = vec![
