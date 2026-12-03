@@ -3,6 +3,7 @@ import io
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -133,7 +134,7 @@ class SafetyTests(unittest.TestCase):
             patch("src.cleanup.inspect_process", return_value=target.info),
             patch("src.cleanup.session_protection"),
             patch("src.cleanup.eligible", return_value=root),
-            patch("src.cleanup.endpoints", return_value=[]),
+            patch("src.cleanup.endpoints", return_value=[replace(endpoint, pid=32)]),
             self.assertRaisesRegex(ValueError, "endpoint"),
         ):
             recheck(opts, windows, target, None)
