@@ -1,70 +1,267 @@
-"""Compare warm, end-to-end CLI latency on a disposable Windows loopback server."""
+"""Measure warm end-to-end Windows CLI latency on disposable loopback fixtures."""
 
+import argparse
 import json
 import math
+import os
+import socket
 import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
+import psutil
+
 ROOT = Path(__file__).resolve().parents[1]
-SAMPLES = 20
-SERVER = """import socket, time
+SERVER = """import socket
+import time
+
 with socket.socket() as listener:
     listener.bind(("127.0.0.1", 0))
-    listener.listen()
+    listener.listen(128)
     print(listener.getsockname()[1], flush=True)
-    time.sleep(300)
+    time.sleep(1800)
 """
 
 
-def compare(directory, port, pid):
-    commands = [[sys.executable, ROOT / "pz.py"], [ROOT / "target/release/pz.exe"]]
-    for name, args in [
-        ("Help", ["--help"]),
-        ("Filtered snapshot", [port, "-l", "-json"]),
-        ("Dev dry-run", [port, "-dev", "--dry-run"]),
-    ]:
-        timings = [[], []]
-        for trial in range(SAMPLES + 1):
-            for index in (0, 1) if trial % 2 == 0 else (1, 0):
-                start = time.perf_counter_ns()
-                result = subprocess.run(
-                    [*commands[index], *args],
-                    cwd=directory,
-                    stdin=subprocess.DEVNULL,
-                    capture_output=True,
-                    check=True,
-                    timeout=20,
-                )
-                elapsed = (time.perf_counter_ns() - start) / 1e6
-                if "-json" in args:
-                    assert [row["PID"] for row in json.loads(result.stdout)] == [pid]
-                if "--dry-run" in args:
-                    assert f"({pid})".encode() in result.stdout
+@contextmanager
+def fixture(directory, entry="app.py", reload=False):
+    python = getattr(sys, "_base_executable", sys.executable)
+    if reload:
+        args = [
+            "-m",
+            "uvicorn",
+            "fixture:api",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "0",
+            "--reload",
+            "--lifespan",
+            "off",
+        ]
+    else:
+        args = [entry]
+    with subprocess.Popen(
+        [python, *args],
+        cwd=directory,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    ) as server:
+        family = psutil.Process(server.pid)
+        children = []
+        try:
+            if reload:
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline and server.poll() is None:
+                    listeners = [
+                        c.laddr.port for c in family.net_connections("tcp") if c.status == "LISTEN"
+                    ]
+                    if listeners and family.children():
+                        try:
+                            with socket.create_connection(("127.0.0.1", listeners[0]), timeout=0.2):
+                                break
+                        except OSError:
+                            pass
+                    time.sleep(0.05)
+                else:
+                    raise RuntimeError("Uvicorn fixture failed to start")
+                port = listeners[0]
+                children = family.children(recursive=True)
+            else:
+                port = int(server.stdout.readline())
+            yield str(port), server.pid
+        finally:
+            if server.poll() is None:
+                if reload:
+                    children.extend(family.children(recursive=True))
+                server.terminate()
+            for child in set(children):
+                try:
+                    child.kill()
+                except psutil.NoSuchProcess:
+                    pass
+            if children:
+                psutil.wait_procs(children, timeout=3)
+
+
+def invoke(command, directory, args, code=0):
+    start = time.perf_counter_ns()
+    result = subprocess.run(
+        [*command, *args],
+        cwd=directory,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+    ms = (time.perf_counter_ns() - start) / 1e6
+    if result.returncode != code:
+        raise RuntimeError(
+            f"{args}: {result.returncode}, {result.stdout[-500:]}, {result.stderr[-500:]}"
+        )
+    return ms, result.stdout
+
+
+def watch(command, directory, port, pid, as_json):
+    args = [port, "-l", "-w"] + (["-json"] if as_json else [])
+    start = time.perf_counter_ns()
+    with subprocess.Popen(
+        [*command, *args],
+        cwd=directory,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL,
+    ) as process:
+        timer = threading.Timer(15, process.kill)
+        timer.start()
+        frames = []
+        try:
+            while len(frames) < 3:
+                line = process.stdout.readline()
+                if not line:
+                    raise RuntimeError("watch ended before the third frame")
+                if as_json:
+                    assert json.loads(line)["Ports"][0]["PID"] == pid
+                elif b"endpoint groups" not in line:
+                    continue
+                frames.append(time.perf_counter_ns())
+        finally:
+            timer.cancel()
+            process.kill()
+    return [(frames[0] - start) / 1e6, (frames[-1] - frames[0]) / 2e6]
+
+
+def compare(directory, commands, trials, report):
+    def measure(name, run, metrics=("total",)):
+        timings = [[[] for _ in metrics] for _ in commands]
+        for trial in range(trials + 1):
+            for index in range(len(commands)) if trial % 2 == 0 else reversed(range(len(commands))):
+                values = run(commands[index][1])
                 if trial:
-                    timings[index].append(elapsed)
-        for label, samples in zip(("Python", "Rust"), timings):
-            p95 = sorted(samples)[math.ceil(0.95 * len(samples)) - 1]
-            print(
-                f"{name:18} {label:6} median {statistics.median(samples):7.2f} ms  p95 {p95:7.2f} ms"
-            )
+                    for samples, value in zip(timings[index], values, strict=True):
+                        samples.append(value)
+        for i, metric in enumerate(metrics):
+            row = {}
+            for j, (label, _) in enumerate(commands):
+                times = timings[j][i]
+                row[label] = {
+                    "median": round(statistics.median(times), 2),
+                    "p95": round(sorted(times)[math.ceil(0.95 * len(times)) - 1], 2),
+                }
+            key = name if len(metrics) == 1 else f"{name} {metric}"
+            report[key] = row
+            print(key, *(f"{k}: {v['median']:.1f} ms" for k, v in row.items()), flush=True)
+
+    with fixture(directory) as (port, pid), socket.socket(type=socket.SOCK_DGRAM) as udp:
+        udp.bind(("127.0.0.1", 0))
+        udp_port = str(udp.getsockname()[1])
+        with socket.create_connection(("127.0.0.1", int(port))) as client:
+            client_port = str(client.getsockname()[1])
+            cases = [
+                ("Help", ["--help"], 0),
+                ("Invalid arguments", ["-ki", port], 2),
+                ("Default table", [], 0),
+                ("All JSON", ["-json"], 0),
+                ("Dev inspection", ["-dev"], 0),
+                ("TCP", ["-tcp", "-json"], 0),
+                ("UDP", [udp_port, "-udp", "-json"], 0),
+                ("Listeners", ["-l", "-json"], 0),
+                ("Filtered listener", [port, "-l", "-json"], 0),
+                ("Established", [client_port, "-e", "-json"], 0),
+                (
+                    "Combined filters",
+                    [port, "-r", f"{port}-{port}", "-p", "py*", "-py", "-node", "-l", "-json"],
+                    0,
+                ),
+                ("No matches", [port, "-p", "pz-no-such-process", "-json"], 0),
+                ("Detail", [port, "-d", "-json"], 0),
+                ("Tree", [port, "-tree", "-json"], 0),
+                ("Detail and tree text", [port, "-d", "-tree"], 0),
+                ("Free TCP", [port, "-free", "-tcp", "-json"], 0),
+                ("Free UDP", [udp_port, "-free", "-udp", "-json"], 0),
+                ("Free TCP and UDP", [port, "-free", "-json"], 0),
+                ("Dev preview", [port, "-dev", "--dry-run"], 0),
+                ("All-project preview", [port, "-dev", "-a", "--dry-run"], 0),
+                ("Exact port preview", [port, "--dry-run"], 0),
+                ("Redirected confirmation", [port, "-dev", "-k"], 1),
+            ]
+            for name, args, code in cases:
+
+                def run(cmd, args=args, code=code, name=name):
+                    ms, out = invoke(cmd, directory, args, code)
+                    if "-json" in args:
+                        data = json.loads(out)
+                        if "-free" in args:
+                            assert data["Available"] and data["Port"] > int(args[0])
+                        elif name == "No matches":
+                            assert data == []
+                        else:
+                            rows = data["Ports"] if "-tree" in args else data
+                            expected = {os.getpid()} if name in {"UDP", "Established"} else {pid}
+                            assert any(row["PID"] in expected for row in rows)
+                    elif "--dry-run" in args:
+                        assert f"({pid})".encode() in out
+                    return [ms]
+
+                measure(name, run)
+            for as_json in [False, True]:
+                measure(
+                    "Watch JSON" if as_json else "Watch text",
+                    lambda cmd, as_json=as_json: watch(cmd, directory, port, pid, as_json),
+                    ("first frame", "refresh interval"),
+                )
+    for name, entry, reload, code in [
+        ("Forced dev cleanup", "app.py", False, 0),
+        ("Unknown owner refusal", "worker.py", False, 1),
+        ("Uvicorn reload cleanup", "fixture.py", True, 0),
+    ]:
+
+        def cleanup(cmd, entry=entry, reload=reload, code=code):
+            with fixture(directory, entry, reload) as (port, pid):
+                ms, out = invoke(cmd, directory, [port, "-dev", "-k", "-f"], code)
+                if code:
+                    assert psutil.pid_exists(pid)
+                else:
+                    assert f"{port}/TCP: available".encode() in out and not psutil.pid_exists(pid)
+                return [ms]
+
+        measure(name, cleanup)
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--samples", type=int, default=7)
+    parser.add_argument("--rust", type=Path, default=ROOT / "target/release/pz.exe")
+    parser.add_argument("--baseline", type=Path, help="Optional previous Rust release executable")
+    parser.add_argument(
+        "--output", type=Path, help="Write median and p95 values in milliseconds as JSON"
+    )
+    opts = parser.parse_args()
+    if opts.samples < 1:
+        parser.error("--samples must be positive")
+    commands = [("Python", [sys.executable, ROOT / "pz.py"])]
+    if opts.baseline:
+        commands.append(("Previous Rust", [opts.baseline.resolve()]))
+    commands.append(("Rust", [opts.rust.resolve()]))
+    report = {}
     with tempfile.TemporaryDirectory(dir=ROOT) as folder:
         directory = Path(folder)
-        (directory / "app.py").write_text(SERVER, encoding="utf-8")
         (directory / "pyproject.toml").touch()
-        with subprocess.Popen(
-            [sys._base_executable, "app.py"], cwd=directory, stdout=subprocess.PIPE, text=True
-        ) as server:
-            try:
-                compare(directory, str(int(server.stdout.readline())), server.pid)
-            finally:
-                server.terminate()
+        for entry in ("app.py", "worker.py"):
+            (directory / entry).write_text(SERVER, encoding="utf-8")
+        (directory / "fixture.py").write_text(
+            "async def api(scope, receive, send): pass\n", encoding="utf-8"
+        )
+        compare(directory, commands, opts.samples, report)
+    if opts.output:
+        opts.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
