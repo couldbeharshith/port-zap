@@ -20,7 +20,7 @@ pub struct Endpoint {
     pub remote: String,
     pub remote_port: u16,
 }
-pub fn endpoints(opts: &Options) -> io::Result<Vec<Endpoint>> {
+fn protocols(opts: &Options) -> Protocols {
     let mut protocols = Protocols::empty();
     if opts.tcp || !opts.udp {
         protocols |= Protocols::TCP;
@@ -28,17 +28,21 @@ pub fn endpoints(opts: &Options) -> io::Result<Vec<Endpoint>> {
     if (opts.udp || !opts.tcp) && !(opts.listen || opts.established) {
         protocols |= Protocols::UDP;
     }
-    let sockets = net::get_sockets_info(Families::IPV4 | Families::IPV6, protocols)
+    protocols
+}
+
+fn matches_port(opts: &Options, port: u16) -> bool {
+    port != 0
+        && (opts.ports.is_empty() || opts.ports.contains(&port))
+        && opts.range.is_none_or(|(lo, hi)| (lo..=hi).contains(&port))
+}
+pub fn endpoints(opts: &Options) -> io::Result<Vec<Endpoint>> {
+    let sockets = net::get_sockets_info(Families::IPV4 | Families::IPV6, protocols(opts))
         .map_err(io::Error::other)?;
     let mut rows = Vec::new();
     for sock in sockets {
         let port = sock.local_port();
-        if port == 0
-            || (!opts.ports.is_empty() && !opts.ports.contains(&port))
-            || opts
-                .range
-                .is_some_and(|(lo, hi)| !(lo..=hi).contains(&port))
-        {
+        if !matches_port(opts, port) {
             continue;
         }
         let local = sock.local_addr().to_string();
@@ -256,4 +260,107 @@ pub fn snapshot(opts: &Options) -> io::Result<Snapshot> {
     };
     select(opts, &mut rows, &infos);
     Ok((rows, infos))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn listener(pid: u32, port: u16) -> Endpoint {
+        Endpoint {
+            port,
+            proto: "TCP",
+            pid,
+            state: "Listen".into(),
+            local: "127.0.0.1".into(),
+            remote: String::new(),
+            remote_port: 0,
+        }
+    }
+    #[test]
+    fn combines_port_range_glob_and_runtime_filters() {
+        let args = [
+            "7999,8000",
+            "-R",
+            "8000-8002",
+            "8002",
+            "-p",
+            "*O*.EXE",
+            "-tcp",
+            "-node",
+            "-py",
+            "-json",
+        ];
+        let opts = crate::args::parse(args.map(String::from)).unwrap().unwrap();
+        assert_eq!(protocols(&opts), Protocols::TCP);
+        let mut rows = vec![
+            listener(101, 8000),
+            listener(102, 8002),
+            listener(101, 7999),
+            listener(101, 8001),
+            listener(103, 8000),
+            listener(104, 8000),
+        ];
+        let infos = [(101, "node"), (102, "python"), (103, "py"), (104, "other")]
+            .map(|(pid, name)| {
+                (
+                    pid,
+                    Info {
+                        stem: name.into(),
+                        ..Info::default()
+                    },
+                )
+            })
+            .into();
+        rows.retain(|row| matches_port(&opts, row.port));
+        select(&opts, &mut rows, &infos);
+        assert_eq!(rows, [listener(101, 8000), listener(102, 8002)]);
+    }
+    #[test]
+    fn watch_reports_owner_changes_and_returns_130() {
+        let opts = Options {
+            watch: true,
+            json: true,
+            ..Options::default()
+        };
+        let old = listener(101, 8000);
+        let new = listener(102, 8000);
+        let mut snapshots = [
+            (
+                vec![
+                    old.clone(),
+                    Endpoint {
+                        local: "::1".into(),
+                        ..old
+                    },
+                ],
+                BTreeMap::new(),
+            ),
+            (vec![new], BTreeMap::new()),
+        ]
+        .into_iter();
+        let mut waits = [false, true].into_iter();
+        let mut out = Vec::new();
+        let code = crate::run_snapshots(
+            &opts,
+            || Ok(snapshots.next().unwrap()),
+            || waits.next().unwrap(),
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(code, std::process::ExitCode::from(130));
+        let snapshots: Vec<serde_json::Value> = std::str::from_utf8(&out)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let [before, after] = snapshots.as_slice() else {
+            panic!("expected two JSON lines")
+        };
+        assert_eq!(before["Ports"].as_array().unwrap().len(), 1);
+        assert_eq!(before["Ports"][0]["PID"], 101);
+        assert_eq!(after["Ports"][0]["PID"], 102);
+        assert_eq!(before["Opened"], serde_json::json!([]));
+        assert_eq!(before["Closed"], serde_json::json!([]));
+        assert_eq!(after["Opened"], after["Ports"]);
+        assert_eq!(after["Closed"], before["Ports"]);
+    }
 }

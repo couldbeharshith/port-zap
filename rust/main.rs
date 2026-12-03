@@ -21,22 +21,32 @@ fn inspect_cli(options: &args::Options) -> std::io::Result<ExitCode> {
         })
         .map_err(std::io::Error::other)?;
     }
+    run_snapshots(
+        options,
+        || inspect::snapshot(options),
+        || {
+            interrupt
+                .recv_timeout(std::time::Duration::from_secs(options.interval))
+                .is_ok()
+        },
+        &mut std::io::stdout().lock(),
+    )
+}
+
+fn run_snapshots(
+    options: &args::Options,
+    mut snapshot: impl FnMut() -> std::io::Result<inspect::Snapshot>,
+    mut interrupted: impl FnMut() -> bool,
+    out: &mut impl std::io::Write,
+) -> std::io::Result<ExitCode> {
     let mut previous = None;
     loop {
-        let snapshot = inspect::snapshot(options)?;
-        previous = Some(display::show(
-            options,
-            &snapshot,
-            previous.as_ref(),
-            &mut std::io::stdout().lock(),
-        )?);
+        let snapshot = snapshot()?;
+        previous = Some(display::show(options, &snapshot, previous.as_ref(), out)?);
         if !options.watch {
             return Ok(ExitCode::SUCCESS);
         }
-        if interrupt
-            .recv_timeout(std::time::Duration::from_secs(options.interval))
-            .is_ok()
-        {
+        if interrupted() {
             return Ok(ExitCode::from(130));
         }
     }

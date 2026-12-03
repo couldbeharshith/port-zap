@@ -393,3 +393,101 @@ pub fn run(opts: &Options) -> io::Result<ExitCode> {
     }
     Ok(ExitCode::from(failed as u8))
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn force_preserves_identity_and_system_protections() {
+        let opts = Options {
+            dev: true,
+            all: true,
+            kill: true,
+            force: true,
+            ..Options::default()
+        };
+        let info = Info {
+            session: Some(1),
+            user: Some("S-1-5-21-101".parse().unwrap()),
+            exe: Some(env::current_exe().unwrap()),
+            cwd: Some(env::current_dir().unwrap()),
+            birth: Some(10),
+            created: 1,
+            stem: "python".into(),
+            cmd: vec!["python".into(), "app.py".into()],
+            app: Some("Python app"),
+            ..Info::default()
+        };
+        let mut ctx = Protection {
+            caller: info.clone(),
+            ancestors: BTreeSet::new(),
+            services: BTreeSet::new(),
+            parents: BTreeMap::new(),
+        };
+        assert!(eligible(&opts, 31, &info, &ctx, None).unwrap().is_some());
+        for changed in [
+            Info {
+                session: Some(0),
+                ..info.clone()
+            },
+            Info {
+                session: Some(2),
+                ..info.clone()
+            },
+            Info {
+                user: Some("S-1-5-21-102".parse().unwrap()),
+                ..info.clone()
+            },
+            Info {
+                exe: None,
+                ..info.clone()
+            },
+            Info {
+                stem: "postgres".into(),
+                ..info.clone()
+            },
+        ] {
+            assert!(eligible(&opts, 31, &changed, &ctx, None).is_err());
+        }
+        ctx.ancestors.insert(31);
+        assert!(eligible(&opts, 31, &info, &ctx, None).is_err());
+        ctx.ancestors.clear();
+        ctx.services.insert(31);
+        assert!(eligible(&opts, 31, &info, &ctx, None).is_err());
+    }
+    #[test]
+    fn revalidation_rejects_pid_reuse_and_endpoint_handoff() {
+        let old = Info {
+            birth: Some(10),
+            ..Info::default()
+        };
+        assert!(
+            same_identity(
+                &old,
+                Some(&Info {
+                    birth: Some(11),
+                    ..old.clone()
+                })
+            )
+            .is_err()
+        );
+        let row = Endpoint {
+            port: 8000,
+            proto: "TCP",
+            pid: 31,
+            state: "Listen".into(),
+            local: "127.0.0.1".into(),
+            remote: String::new(),
+            remote_port: 0,
+        };
+        assert!(
+            owns(
+                std::slice::from_ref(&row),
+                &[Endpoint {
+                    pid: 32,
+                    ..row.clone()
+                }]
+            )
+            .is_err()
+        );
+    }
+}

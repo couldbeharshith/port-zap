@@ -230,6 +230,9 @@ mod tests {
     fn rejects_incompatible_modes_and_partial_flags() {
         for args in [
             &["-k"][..],
+            &["-f"],
+            &["-dev", "-k", "-w"],
+            &["-dev", "-udp", "-k"],
             &["-f", "--dry-run", "8000"],
             &["-ki", "8000"],
             &["-dev", "-k", "-e"],
