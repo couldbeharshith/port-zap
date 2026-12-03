@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import json
 import socket
 import subprocess
@@ -6,9 +7,15 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import redirect_stdout
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 import psutil
+
+from src.cli import main
+from src.ports import Endpoint
 
 SCRIPT = Path(__file__).resolve().parents[1] / "pz.py"
 SERVER = """
@@ -21,6 +28,39 @@ with socket.socket() as listener:
     print(listener.getsockname()[1], flush=True)
     time.sleep(60)
 """
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows CLI")
+class InspectionTests(unittest.TestCase):
+    def test_snapshot_combines_port_range_process_and_runtime_filters(self):
+        node = Endpoint(8000, "TCP", 101, "Listen", "127.0.0.1", "", 0)
+        python = replace(node, port=8002, pid=102)
+        rows = [
+            node,
+            python,
+            replace(node, port=7999),  # Selected port outside the range.
+            replace(node, port=8001),  # In range but missing from the port list.
+            replace(node, proto="UDP", state="Bound"),
+            replace(node, pid=103),  # Runtime matches but process glob excludes it.
+            replace(node, pid=104),  # Glob matches but runtime excludes it.
+        ]
+        infos = {
+            101: {"stem": "node"},
+            102: {"stem": "python"},
+            103: {"stem": "py"},
+            104: {"stem": "other"},
+        }
+        argv = ["7999,8000", "-R", "8000-8002", "8002", "-p", "*O*.EXE", "-tcp"]
+        with (
+            patch("src.ports.endpoints", return_value=rows),
+            patch("src.ports.inspect_process", side_effect=infos.__getitem__),
+            redirect_stdout(io.StringIO()) as stdout,
+        ):
+            self.assertEqual(main([*argv, "-node", "-py", "-json"]), 0)
+        self.assertEqual(
+            [(row["Port"], row["PID"]) for row in json.loads(stdout.getvalue())],
+            [(8000, 101), (8002, 102)],
+        )
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows endpoint ownership")
