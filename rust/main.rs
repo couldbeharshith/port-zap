@@ -14,23 +14,28 @@ use std::{
 };
 
 fn inspect_cli(options: &args::Options) -> std::io::Result<ExitCode> {
-    let (send, interrupt) = std::sync::mpsc::channel();
-    let watching = options.watch;
-    ctrlc::set_handler(move || {
-        if watching {
-            let _ = send.send(());
+    if !options.watch {
+        windows::exit_on_interrupt()?;
+        if options.free {
+            free::run(options, io::stdout().lock())?;
+        } else if options.kill {
+            return cleanup::run(options);
         } else {
-            std::process::exit(130);
+            let snapshot = inspect::snapshot(options)?;
+            display::show(
+                options,
+                &snapshot,
+                None,
+                &mut io::BufWriter::new(io::stdout().lock()),
+            )?;
         }
-    })
-    .map_err(io::Error::other)?;
-    if options.free {
-        free::run(options, io::stdout().lock())?;
         return Ok(ExitCode::SUCCESS);
     }
-    if options.kill {
-        return cleanup::run(options);
-    }
+    let (send, interrupt) = std::sync::mpsc::channel();
+    ctrlc::set_handler(move || {
+        let _ = send.send(());
+    })
+    .map_err(io::Error::other)?;
     run_snapshots(
         options,
         || inspect::snapshot(options),

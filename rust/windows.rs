@@ -202,6 +202,20 @@ pub fn set_exclusive(socket: &socket2::Socket) -> io::Result<()> {
     Ok(())
 }
 
+/// Short-lived commands need only a conventional interrupt exit status.
+pub fn exit_on_interrupt() -> io::Result<()> {
+    use windows_sys::Win32::System::Console::{
+        CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler,
+    };
+    unsafe extern "system" fn handler(event: u32) -> i32 {
+        if matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT) {
+            unsafe { ExitProcess(130) }
+        }
+        0
+    }
+    unsafe { checked(SetConsoleCtrlHandler(Some(handler), 1)) }
+}
+
 pub fn interactive_input() -> bool {
     use windows_sys::Win32::System::Console::GetConsoleMode;
     let mut mode = 0;
