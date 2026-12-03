@@ -90,6 +90,10 @@ impl Protection {
         let caller = inspect::processes(Some(&[Pid::from_u32(caller_pid)]), true)
             .remove(&caller_pid)
             .ok_or_else(|| io::Error::other("missing caller identity"))?;
+        Self::with_caller(caller)
+    }
+    fn with_caller(caller: Info) -> io::Result<Self> {
+        let caller_pid = std::process::id();
         let parents = windows::parents()?;
         let mut ancestors = BTreeSet::new();
         let mut pid = caller_pid;
@@ -336,7 +340,10 @@ pub fn run(opts: &Options) -> io::Result<ExitCode> {
     }
     let mut failed = false;
     let mut targets = Vec::new();
-    let ctx = Protection::current()?;
+    let caller = infos
+        .get(&std::process::id())
+        .ok_or_else(|| io::Error::other("missing caller identity"))?;
+    let ctx = Protection::with_caller(caller.clone())?;
     for (pid, rows) in owners {
         if opts.dev && infos.get(&pid).and_then(|i| i.app).is_none() && opts.ports.is_empty() {
             continue;
