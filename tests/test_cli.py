@@ -146,6 +146,8 @@ class LocalServerTests(unittest.TestCase):
         preview = self.cli(directory, port, other_port, "-dev", "-a", "--dry-run")
         self.assertIn(f"({sibling.pid})", preview)
         self.assertIn(f"({app.pid})", preview)
+        self.assertIsNone(app.poll())
+        self.assertIsNone(sibling.poll())
         self.cli(directory, other_port, "-dev", "-k", "-f", code=1)
         self.assertIsNone(sibling.poll())
         result = self.cli(directory, port, "-dev", "-k", "-f")
