@@ -138,8 +138,10 @@ def watch(command, directory, port, pid, as_json):
     return [(frames[0] - start) / 1e6, (frames[-1] - frames[0]) / 2e6]
 
 
-def compare(directory, commands, trials, report):
+def compare(directory, commands, trials, report, only):
     def measure(name, run, metrics=("total",)):
+        if only and name not in only:
+            return
         timings = [[[] for _ in metrics] for _ in commands]
         for trial in range(trials + 1):
             for index in range(len(commands)) if trial % 2 == 0 else reversed(range(len(commands))):
@@ -234,6 +236,51 @@ def compare(directory, commands, trials, report):
 
         measure(name, cleanup)
 
+    def console(cmd, answer):
+        with fixture(directory) as (port, pid):
+            flags = ["-w", "-json"] if answer == "interrupt" else ["-dev", "-k"]
+            startup = subprocess.STARTUPINFO()
+            startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            startup.wShowWindow = 0
+            driver = Path(__file__).with_name("console_driver.py")
+            result = subprocess.run(
+                [sys.executable, driver, answer, *cmd, port, *flags],
+                creationflags=subprocess.CREATE_NEW_CONSOLE,
+                startupinfo=startup,
+                cwd=directory,
+                capture_output=True,
+                timeout=25,
+                check=True,
+            )
+            assert psutil.pid_exists(pid) == (answer != "y")
+            return [float(result.stdout)]
+
+    for label, answer in [
+        ("Confirm cleanup", "y"),
+        ("Cancel cleanup", "n"),
+        ("Interrupt watch", "interrupt"),
+    ]:
+        measure(label, lambda cmd, answer=answer: console(cmd, answer))
+
+    def explicit(cmd, udp):
+        entry = "udp.py" if udp else "worker.py"
+        with fixture(directory, entry) as (port, pid):
+            ms, out = invoke(
+                cmd, directory, [port, "-p", "python*", "-udp" if udp else "-tcp", "-k", "-f"]
+            )
+            proto = "UDP" if udp else "TCP"
+            assert f"{port}/{proto}: available".encode() in out and not psutil.pid_exists(pid)
+            return [ms]
+
+    (directory / "udp.py").write_text(
+        SERVER.replace("socket.socket()", "socket.socket(type=socket.SOCK_DGRAM)").replace(
+            "    listener.listen(128)", ""
+        ),
+        encoding="utf-8",
+    )
+    measure("Explicit TCP cleanup", lambda cmd: explicit(cmd, False))
+    measure("Explicit UDP cleanup", lambda cmd: explicit(cmd, True))
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -242,6 +289,9 @@ def main():
     parser.add_argument("--baseline", type=Path, help="Optional previous Rust release executable")
     parser.add_argument(
         "--output", type=Path, help="Write median and p95 values in milliseconds as JSON"
+    )
+    parser.add_argument(
+        "--only", action="append", default=[], help="Time only this named workload (repeatable)"
     )
     opts = parser.parse_args()
     if opts.samples < 1:
@@ -259,7 +309,7 @@ def main():
         (directory / "fixture.py").write_text(
             "async def api(scope, receive, send): pass\n", encoding="utf-8"
         )
-        compare(directory, commands, opts.samples, report)
+        compare(directory, commands, opts.samples, report, opts.only)
     if opts.output:
         opts.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
