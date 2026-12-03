@@ -211,12 +211,47 @@ const DEV_PORTS: &[u16] = &[
     5432, 5555, 5601, 5672, 5984, 6333, 6379, 8000, 8001, 8002, 8080, 8081, 8082, 8443, 8888, 9000,
     9090, 9092, 9200, 9229, 9411, 11211, 15672, 27017,
 ];
+// Process patterns follow fnmatch: repeated stars match a sequence and an
+// unclosed bracket is literal. Path globs give these spellings other meanings.
+fn process_glob(pattern: &str) -> Option<glob::Pattern> {
+    if let Ok(glob) = glob::Pattern::new(pattern) {
+        return Some(glob);
+    }
+    let chars: Vec<_> = pattern.chars().collect();
+    let last_close = chars.iter().rposition(|&c| c == ']');
+    let mut normalized = String::with_capacity(pattern.len());
+    let mut index = 0;
+    while index < chars.len() {
+        match chars[index] {
+            '*' => {
+                normalized.push('*');
+                while chars.get(index + 1) == Some(&'*') {
+                    index += 1;
+                }
+            }
+            '[' => {
+                let start = index + 1 + usize::from(chars.get(index + 1) == Some(&'!'));
+                if last_close.is_some_and(|last| last > start) {
+                    let end = start + 1 + chars[start + 1..].iter().position(|&c| c == ']')?;
+                    normalized.extend(&chars[index..=end]);
+                    index = end;
+                } else {
+                    normalized.push_str("[[]");
+                }
+            }
+            c => normalized.push(c),
+        }
+        index += 1;
+    }
+    glob::Pattern::new(&normalized).ok()
+}
+
 pub fn select(opts: &Options, rows: &mut Vec<Endpoint>, infos: &BTreeMap<u32, Info>) {
     let pattern = opts.process.as_ref().map(|p| {
         let lower = p.to_lowercase();
         lower.strip_suffix(".exe").unwrap_or(&lower).to_owned()
     });
-    let glob = pattern.as_ref().and_then(|p| glob::Pattern::new(p).ok());
+    let glob = pattern.as_deref().and_then(process_glob);
     let unknown = Info::default();
     rows.retain(|row| {
         let info = infos.get(&row.pid).unwrap_or(&unknown);
@@ -323,6 +358,8 @@ mod tests {
         ];
         let opts = crate::args::parse(args.map(String::from)).unwrap().unwrap();
         assert_eq!(protocols(&opts), Protocols::TCP);
+        assert!(process_glob("p**[yt]*").unwrap().matches("python"));
+        assert!(process_glob("worker*[").unwrap().matches("worker["));
         let mut rows = vec![
             listener(101, 8000),
             listener(102, 8002),
