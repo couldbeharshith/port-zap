@@ -1,6 +1,7 @@
 use crate::args::Options;
 use serde_json::json;
 use socket2::{Domain, Socket, Type};
+use std::collections::HashSet;
 use std::io::{self, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use windows_sys::Win32::Networking::WinSock::{WSAEACCES, WSAEADDRINUSE, WSAEAFNOSUPPORT};
@@ -55,7 +56,24 @@ pub fn run(options: &Options, mut output: impl Write) -> io::Result<()> {
         _ => &["UDP"],
     };
     let start = options.ports.first().copied().unwrap_or(1024);
+    let mut occupied = HashSet::new();
     for port in start..=u16::MAX {
+        // A snapshot pays off only after a run of failed exclusive probes.
+        if port - start == 16 {
+            use crate::windows::{SocketTable, visit_sockets};
+            for (wanted, table) in [(tcp, SocketTable::Tcp), (udp, SocketTable::Udp)] {
+                if wanted {
+                    let _ = visit_sockets(table, |row| {
+                        if row.pid != 0 && row.port >= port {
+                            occupied.insert(row.port);
+                        }
+                    });
+                }
+            }
+        }
+        if occupied.contains(&port) {
+            continue;
+        }
         if bindable(port, tcp, udp)? {
             if options.json {
                 writeln!(
