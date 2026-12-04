@@ -5,6 +5,7 @@ build/
 dist/
 *.egg-info/
 .ruff_cache/
+/target/
 
 temp
 agent_temp

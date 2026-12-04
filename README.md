@@ -2,16 +2,34 @@
 
 Port Zap is a Windows CLI for inspecting local TCP and UDP ports and stopping development servers by project. Run it from the checkout you want to clear before starting your next app.
 
-## Install
+## Download for Windows x64
 
-From the repository directory, install with Python 3.10 or newer. The package installs the `pz` command and its runtime dependency, `psutil`.
+Sign in to GitHub, open the latest successful run for the branch you want to try, and download **port-zap-windows-x64** under **Artifacts**. The ZIP contains `pz.exe`, its SHA-256 checksum, a quick guide, and dependency notices. The executable runs without Python, Rust, or a separate Visual C++ Redistributable install. [Windows x64 builds](https://github.com/couldbeharshith/port-zap/actions/workflows/windows-x64.yml)
+
+Extract the ZIP and open PowerShell in the extracted folder.
 
 ```powershell
-py -3 -m pip install .
-pz --help
+$expected = (Get-Content .\pz.exe.sha256 -Raw).Trim()
+if ((Get-FileHash .\pz.exe -Algorithm SHA256).Hash -ne $expected) {
+    throw 'Port Zap checksum mismatch'
+}
+.\pz.exe --help
 ```
 
-To run from a checkout, install `psutil` in your Python environment and invoke `py -3 path\to\pz.py`. A batch launcher on your PATH can call that file by its absolute path. Run the launcher from the project you want to inspect or clear.
+For a per-user installation and examples you can run from your own projects, see the [quick guide](QUICKSTART.md).
+
+The release workflow also builds preview packages for WinGet, npm, pnpm, Bun, pip, and uv. Each binary package carries the Rust executable. See the [distribution guide](packaging/RELEASING.md) for preview downloads and the planned registry commands.
+
+## Build from source
+
+With Rust 1.89 or newer and the x64 MSVC build tools, run the following from the checkout.
+
+```powershell
+cargo build --release --locked
+.\target\release\pz.exe --help
+```
+
+Run the executable by its full path from the project you want to inspect or clear. If you previously installed the now-retired Python CLI, remove it from its original environment before switching to the Rust executable. In PowerShell, use `Get-Command pz` to confirm which installation your shell resolves.
 
 ## Switch projects
 
@@ -61,8 +79,14 @@ Termination is immediate. Port Zap checks the affected ports afterward and repor
 ## Development
 
 ```powershell
-py -3 -m pip install -e ".[test]"
-py -3 -m unittest discover -s tests -v
+py -3 -m pip install -r tests/requirements.txt
+cargo test --locked
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
 ```
 
-The Windows integration tests launch disposable loopback listeners. Source files live in `src/` and install as the `port_zap` Python package. Project matching lives in `src/projects.py`, command recognition in `src/processes.py`, and termination policy in `src/safety.py`. The `src/cleanup.py` module handles preview, confirmation, revalidation and port verification. Native Windows calls are confined to `src/windows.py`.
+The Rust suite runs the compiled CLI against disposable listeners, including a real Uvicorn reload supervisor and worker. Install the fixture requirements with the interpreter selected by `py -3` before running Cargo tests. To use a different interpreter for the fixtures, set `PZ_TEST_PYTHON` to its executable path.
+
+To stage the same files as the CI artifact locally, put cargo-about 0.9.3 on PATH and run `pwsh -NoProfile -File packaging/stage-windows-x64.ps1`. The files appear in `target/port-zap-windows-x64` after the executable passes its smoke tests.
+
+The historical Windows benchmark report records the Rust port’s performance against the retired Python CLI and links to the original benchmark harness. [Windows benchmark results](benchmarks/WINDOWS-X64.md)

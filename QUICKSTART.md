@@ -1,6 +1,20 @@
 # Port Zap quick guide
 
-Run `pz` in PowerShell or Command Prompt. To run directly from a checkout with `psutil` installed, use `py -3 path\to\pz.py` with the same options. Run cleanup from the project you want to clear.
+## Run from any project
+
+Once you have extracted the Windows x64 ZIP, keep `pz.exe` somewhere convenient. This PowerShell example copies it to a per-user folder on the system drive.
+
+```powershell
+$bin = Join-Path $env:LOCALAPPDATA 'Programs\PortZap'
+New-Item -ItemType Directory -Force $bin | Out-Null
+Copy-Item .\pz.exe $bin
+Set-Location D:\projects\my-app
+& "$bin\pz.exe" -dev --dry-run
+```
+
+Replace `D:\projects\my-app` with your project directory. To use the short `pz` command in any terminal, add the executable's folder to your user **Path** in Windows' **Environment Variables** dialog. Open a new terminal and run `Get-Command pz` in PowerShell to confirm that it resolves to your copy.
+
+The examples below use `pz` in PowerShell or Command Prompt. Run cleanup from the project you want to clear.
 
 ## Stop development servers
 
