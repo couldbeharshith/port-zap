@@ -1,0 +1,2 @@
+# Used by the Rust integration test for Uvicorn reload.
+uvicorn==0.52.0
