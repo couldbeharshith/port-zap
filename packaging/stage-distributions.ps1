@@ -1,4 +1,4 @@
-# Run with PowerShell 7 after stage-windows-x64.ps1.
+# Run with PowerShell 7, npm, and Python with wheel after stage-windows-x64.ps1.
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
@@ -27,6 +27,31 @@ try {
     Copy-Item (Join-Path $bundle.FullName 'QUICKSTART.md') (Join-Path $npm.FullName 'README.md')
     Copy-Item (Join-Path $bundle.FullName 'pz.exe'), (Join-Path $bundle.FullName 'THIRD-PARTY-NOTICES.txt') $npm.FullName
     npm pack $npm.FullName --ignore-scripts --pack-destination $output.FullName
+
+    # Wheel installers put .data/scripts on the environment's Scripts path.
+    $wheel = Join-Path $output.FullName 'wheel'
+    $distInfo = Join-Path $wheel "port_zap-$version.dist-info"
+    $scripts = Join-Path $wheel "port_zap-$version.data/scripts"
+    $licenses = Join-Path $distInfo 'licenses'
+    New-Item -ItemType Directory -Force -Path $scripts, $licenses | Out-Null
+    Copy-Item (Join-Path $bundle.FullName 'pz.exe') $scripts
+    Copy-Item (Join-Path $bundle.FullName 'THIRD-PARTY-NOTICES.txt') $licenses
+    @"
+Metadata-Version: 2.4
+Name: port-zap
+Version: $version
+Summary: Inspect Windows ports and stop development servers by project
+Project-URL: Repository, https://github.com/couldbeharshith/port-zap
+License-File: THIRD-PARTY-NOTICES.txt
+
+"@ | Set-Content (Join-Path $distInfo 'METADATA')
+    @"
+Wheel-Version: 1.0
+Root-Is-Purelib: false
+Tag: py3-none-win_amd64
+
+"@ | Set-Content (Join-Path $distInfo 'WHEEL')
+    python -m wheel pack $wheel --dest-dir $output.FullName
 } finally {
     Pop-Location
 }
