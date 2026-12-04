@@ -58,7 +58,7 @@ jobs:
           name: port-zap-distribution-preview
           path: |
             target/distribution/*/port-zap-windows-x64.zip
-            target/distribution/*/port-zap-*.tgz
+            target/distribution/*/couldbeharshith-port-zap-*.tgz
             target/distribution/*/port_zap-*-py3-none-win_amd64.whl
             target/distribution/*/winget/*.yaml
           if-no-files-found: error

@@ -4,6 +4,18 @@ Port Zap is a Windows CLI for inspecting local TCP and UDP ports and stopping de
 
 ## Install on Windows x64
 
+### npm, pnpm, or Bun
+
+Choose one command. The package installs the native `pz` executable.
+
+```powershell
+npm install -g @couldbeharshith/port-zap
+pnpm add -g @couldbeharshith/port-zap
+bun add -g @couldbeharshith/port-zap
+```
+
+Open a new terminal and run `pz --help`. [Package on npm](https://www.npmjs.com/package/@couldbeharshith/port-zap)
+
 ### Portable ZIP
 
 Sign in to GitHub, open the latest successful run on `main`, and download **port-zap-windows-x64** under **Artifacts**. The ZIP contains `pz.exe`, its SHA-256 checksum, a quick guide, and dependency notices. The executable runs without Python, Rust, or a separate Visual C++ Redistributable install. [Windows x64 builds](https://github.com/couldbeharshith/port-zap/actions/workflows/windows-x64.yml?query=branch%3Amain+is%3Asuccess)
@@ -35,23 +47,17 @@ Download **port-zap-distribution-preview** from the same workflow run. Extract i
 
 | Manager | Local install |
 | --- | --- |
-| npm | `npm install -g .\port-zap-0.1.0.tgz` |
-| pnpm | `pnpm add -g .\port-zap-0.1.0.tgz` |
-| Bun | `bun add -g .\port-zap-0.1.0.tgz` |
 | uv | `uv tool install .\port_zap-0.1.0-py3-none-win_amd64.whl` |
 | pip | `py -3 -m pip install .\port_zap-0.1.0-py3-none-win_amd64.whl` |
 
 ### Registry commands after publication
 
-WinGet submission and registry publication are pending. These commands will apply once the packages are published.
+WinGet submission and publication to crates.io and PyPI are pending.
 
 | Manager | Install |
 | --- | --- |
 | WinGet | `winget install --id CouldBeHarshith.PortZap --exact --source winget` |
 | Cargo | `cargo install port-zap --locked` |
-| npm | `npm install -g port-zap` |
-| pnpm | `pnpm add -g port-zap` |
-| Bun | `bun add -g port-zap` |
 | uv | `uv tool install port-zap` |
 | pip | `py -3 -m pip install port-zap` |
 
