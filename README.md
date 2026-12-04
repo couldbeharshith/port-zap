@@ -18,6 +18,8 @@ if ((Get-FileHash .\pz.exe -Algorithm SHA256).Hash -ne $expected) {
 
 For a per-user installation and examples you can run from your own projects, see the [quick guide](QUICKSTART.md).
 
+The branch also builds preview packages for WinGet, npm, pnpm, Bun, pip, and uv. See the [distribution guide](packaging/RELEASING.md) for preview downloads and the planned registry commands.
+
 ## Build from source
 
 With Rust 1.89 or newer and the x64 MSVC build tools, run the following from the checkout.
