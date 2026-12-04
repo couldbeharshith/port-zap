@@ -80,7 +80,7 @@ After 16 failed probes, the search takes one owner-table snapshot per selected p
 
 ## Reproduction
 
-Build each revision with `cargo build --release --locked`. Put the two executables in the same directory, install the Python test extra and use the following command from the checkout. Node.js on PATH enables the Node selector workload.
+Use the archived checkout for the original Python CLI and benchmark harness. Build each measured revision with `cargo build --release --locked` and put the two executables in the same directory. From the archived checkout, install the test extra with `py -3 -m pip install -e ".[test]"` and run the command below. Node.js on PATH enables the Node selector workload. [Archived benchmark and CLI source](https://github.com/couldbeharshith/port-zap/tree/d5b63be)
 
 ```powershell
 py -3 benchmarks/compare.py --samples 5 --baseline C:/bench/previous.exe --rust C:/bench/pz.exe --output timings.json
