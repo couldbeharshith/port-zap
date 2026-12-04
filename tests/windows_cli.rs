@@ -16,6 +16,9 @@ use windows_sys::Win32::System::JobObjects::{
 fn python() -> &'static Path {
     static PYTHON: OnceLock<PathBuf> = OnceLock::new();
     PYTHON.get_or_init(|| {
+        if let Some(executable) = std::env::var_os("PZ_TEST_PYTHON") {
+            return PathBuf::from(executable);
+        }
         let result = Command::new("py")
             .args(["-3", "-c", "import sys; print(sys._base_executable)"])
             .output()
