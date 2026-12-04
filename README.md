@@ -2,9 +2,11 @@
 
 Port Zap is a Windows CLI for inspecting local TCP and UDP ports and stopping development servers by project. Run it from the checkout you want to clear before starting your next app.
 
-## Download for Windows x64
+## Install on Windows x64
 
-Sign in to GitHub, open the latest successful run for the branch you want to try, and download **port-zap-windows-x64** under **Artifacts**. The ZIP contains `pz.exe`, its SHA-256 checksum, a quick guide, and dependency notices. The executable runs without Python, Rust, or a separate Visual C++ Redistributable install. [Windows x64 builds](https://github.com/couldbeharshith/port-zap/actions/workflows/windows-x64.yml)
+### Portable ZIP
+
+Sign in to GitHub, open the latest successful run on `main`, and download **port-zap-windows-x64** under **Artifacts**. The ZIP contains `pz.exe`, its SHA-256 checksum, a quick guide, and dependency notices. The executable runs without Python, Rust, or a separate Visual C++ Redistributable install. [Windows x64 builds](https://github.com/couldbeharshith/port-zap/actions/workflows/windows-x64.yml?query=branch%3Amain+is%3Asuccess)
 
 Extract the ZIP and open PowerShell in the extracted folder.
 
@@ -18,7 +20,42 @@ if ((Get-FileHash .\pz.exe -Algorithm SHA256).Hash -ne $expected) {
 
 For a per-user installation and examples you can run from your own projects, see the [quick guide](QUICKSTART.md).
 
-The release workflow also builds preview packages for WinGet, npm, pnpm, Bun, pip, and uv. Each binary package carries the Rust executable. See the [distribution guide](packaging/RELEASING.md) for preview downloads and the planned registry commands.
+### Install with Cargo from Git
+
+This install requires Rust 1.89 or newer and the x64 MSVC build tools.
+
+```powershell
+cargo install --locked --git https://github.com/couldbeharshith/port-zap.git --branch main
+pz --help
+```
+
+### Install a preview package
+
+Download **port-zap-distribution-preview** from the same workflow run. Extract it, open the version folder in PowerShell, and choose one command for the 0.1.0 preview.
+
+| Manager | Local install |
+| --- | --- |
+| npm | `npm install -g .\port-zap-0.1.0.tgz` |
+| pnpm | `pnpm add -g .\port-zap-0.1.0.tgz` |
+| Bun | `bun add -g .\port-zap-0.1.0.tgz` |
+| uv | `uv tool install .\port_zap-0.1.0-py3-none-win_amd64.whl` |
+| pip | `py -3 -m pip install .\port_zap-0.1.0-py3-none-win_amd64.whl` |
+
+### Registry commands after publication
+
+WinGet submission and registry publication are pending. These commands will apply once the packages are published.
+
+| Manager | Install |
+| --- | --- |
+| WinGet | `winget install --id CouldBeHarshith.PortZap --exact --source winget` |
+| Cargo | `cargo install port-zap --locked` |
+| npm | `npm install -g port-zap` |
+| pnpm | `pnpm add -g port-zap` |
+| Bun | `bun add -g port-zap` |
+| uv | `uv tool install port-zap` |
+| pip | `py -3 -m pip install port-zap` |
+
+Each binary package carries the Rust executable. See the [distribution guide](packaging/RELEASING.md) for PATH setup and release details.
 
 ## Build from source
 
