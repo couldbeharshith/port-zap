@@ -12,7 +12,7 @@ import sys
 import tempfile
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import psutil
@@ -328,6 +328,34 @@ def compare(directory, commands, trials, report, only):
                         child.kill()
 
     measure("Established TCP cleanup", established)
+
+    if not only or "Dense UDP free search" in only:
+        with ExitStack() as sockets:
+            base = 0
+            for _ in range(100):
+                try:
+                    for i in range(512):
+                        sock = sockets.enter_context(socket.socket(type=socket.SOCK_DGRAM))
+                        sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                        sock.bind(("127.0.0.1", base + i if i else 0))
+                        if i == 0:
+                            base = sock.getsockname()[1]
+                            if base + 512 > 65535:
+                                break
+                    else:
+                        break
+                except OSError:
+                    pass
+                sockets.close()
+            else:
+                raise RuntimeError("Could not reserve 512 consecutive UDP ports")
+
+            def dense(cmd):
+                ms, out = invoke(cmd, directory, [str(base), "-udp", "-free", "-json"])
+                assert json.loads(out)["Port"] >= base + 512
+                return [ms]
+
+            measure("Dense UDP free search", dense)
 
     def console(cmd, answer):
         with fixture(directory) as (port, pid):
