@@ -1,5 +1,5 @@
 {
-  "name": "@couldbeharshith/portzap",
+  "name": "port-zap",
   "version": "0.0.0",
   "description": "Inspect Windows ports and stop development servers by project",
   "license": "UNLICENSED",
