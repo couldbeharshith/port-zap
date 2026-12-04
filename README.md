@@ -2,7 +2,23 @@
 
 Port Zap is a Windows CLI for inspecting local TCP and UDP ports and stopping development servers by project. Run it from the checkout you want to clear before starting your next app.
 
-## Build the Windows x64 executable
+## Download for Windows x64
+
+Sign in to GitHub, open the latest successful run for the branch you want to try, and download **port-zap-windows-x64** under **Artifacts**. The ZIP contains `pz.exe`, its SHA-256 checksum, a quick guide, and dependency notices. The executable runs without Python, Rust, or a separate Visual C++ Redistributable install. [Windows x64 builds](https://github.com/couldbeharshith/port-zap/actions/workflows/windows-x64.yml)
+
+Extract the ZIP and open PowerShell in the extracted folder.
+
+```powershell
+$expected = (Get-Content .\pz.exe.sha256 -Raw).Trim()
+if ((Get-FileHash .\pz.exe -Algorithm SHA256).Hash -ne $expected) {
+    throw 'Port Zap checksum mismatch'
+}
+.\pz.exe --help
+```
+
+For a per-user installation and examples you can run from your own projects, see the [quick guide](QUICKSTART.md).
+
+## Build from source
 
 With Rust 1.89 or newer and the x64 MSVC build tools, run the following from the checkout.
 
@@ -13,7 +29,7 @@ cargo build --release --locked
 
 Run the executable by its full path from the project you want to inspect or clear. Python is required for the reference CLI and the test server fixtures. The Rust executable uses the native Windows APIs for endpoint ownership, process handles and exclusive socket binds.
 
-## Install the Python CLI
+## Install the Python reference CLI
 
 From the repository directory, install with Python 3.10 or newer. The package installs the `pz` command and its runtime dependency, `psutil`.
 
@@ -79,7 +95,9 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
-The Rust suite includes the same cleanup scenarios as the Python suite. It runs the compiled CLI against disposable listeners, including a real Uvicorn reload supervisor and worker. Install the Python test extra with the interpreter selected by `py -3` before running Cargo tests.
+The Rust suite includes the same cleanup scenarios as the Python suite. It runs the compiled CLI against disposable listeners, including a real Uvicorn reload supervisor and worker. Install the Python test extra with the interpreter selected by `py -3` before running Cargo tests. To use a different interpreter for the Rust fixtures, set `PZ_TEST_PYTHON` to its executable path.
+
+To stage the same files as the CI artifact locally, put cargo-about 0.9.3 on PATH and run `pwsh -NoProfile -File packaging/stage-windows-x64.ps1`. The files appear in `target/port-zap-windows-x64` after the executable passes its smoke tests.
 
 To compare the Python CLI with a Windows x64 release build, run `py -3 benchmarks/compare.py`. The benchmark checks responses and times inspection, watch, free-port search, confirmation, refusal and termination against disposable fixtures. Node selector timing also runs when Node.js is on PATH. The default is seven measured samples per implementation and workload after warm-up. Use `--samples` to change the count, `--baseline PATH` to include an earlier Rust release, and `--output FILE` to save median and p95 timings. The watch refresh interval includes the configured wait. See the [Windows benchmark results](benchmarks/WINDOWS-X64.md) for executable locations, timings and limitations.
 
