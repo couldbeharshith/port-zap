@@ -4,6 +4,12 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
 publish = false
+description = "Inspect Windows ports and stop development servers by project"
+repository = "https://github.com/couldbeharshith/port-zap"
+readme = "README.md"
+keywords = ["windows", "ports", "tcp", "udp", "cli"]
+categories = ["command-line-utilities", "development-tools"]
+include = ["/rust/", "/tests/windows_cli.rs", "/Cargo.lock", "/README.md", "/QUICKSTART.md"]
 
 [[bin]]
 name = "pz"
