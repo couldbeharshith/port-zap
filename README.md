@@ -16,10 +16,10 @@ bun add -g @couldbeharshith/port-zap
 
 Open a new terminal and run `pz --help`. [Package on npm](https://www.npmjs.com/package/@couldbeharshith/port-zap)
 
-If npm returns a 404 for the package name, install version 0.1.0 directly from the npm registry tarball.
+If npm returns a 404 for the package name, install version 1.0.0 directly from the npm registry tarball.
 
 ```powershell
-npm install -g https://registry.npmjs.org/@couldbeharshith/port-zap/-/port-zap-0.1.0.tgz
+npm install -g https://registry.npmjs.org/@couldbeharshith/port-zap/-/port-zap-1.0.0.tgz
 ```
 
 ### Portable ZIP
