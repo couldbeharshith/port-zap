@@ -49,12 +49,12 @@ pz --help
 
 ### Install a preview package
 
-Download **port-zap-distribution-preview** from the same workflow run. Extract it, open the version folder in PowerShell, and choose one command for the 0.1.0 preview.
+Download **port-zap-distribution-preview** from the same workflow run. Extract it, open the version folder in PowerShell, and choose one command for the 1.0.0 preview.
 
 | Manager | Local install |
 | --- | --- |
-| uv | `uv tool install .\port_zap-0.1.0-py3-none-win_amd64.whl` |
-| pip | `py -3 -m pip install .\port_zap-0.1.0-py3-none-win_amd64.whl` |
+| uv | `uv tool install .\port_zap-1.0.0-py3-none-win_amd64.whl` |
+| pip | `py -3 -m pip install .\port_zap-1.0.0-py3-none-win_amd64.whl` |
 
 ### Registry commands after publication
 

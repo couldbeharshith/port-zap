@@ -22,7 +22,7 @@ try {
     $npm = New-Item -ItemType Directory -Force -Path (Join-Path $output.FullName 'npm')
 
     $package = Get-Content -Raw packaging/npm/package.json | ConvertFrom-Json
-    $package.version = $version
+    $package | Add-Member -NotePropertyName version -NotePropertyValue $version
     $package | ConvertTo-Json | Set-Content (Join-Path $npm.FullName 'package.json')
     Copy-Item (Join-Path $bundle.FullName 'QUICKSTART.md') (Join-Path $npm.FullName 'README.md')
     Copy-Item 'LICENSE', (Join-Path $bundle.FullName 'pz.exe'), (Join-Path $bundle.FullName 'THIRD-PARTY-NOTICES.txt') $npm.FullName
