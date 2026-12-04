@@ -10,7 +10,7 @@ try {
     $stage = New-Item -ItemType Directory -Force -Path 'target/port-zap-windows-x64'
     $exe = Join-Path $stage.FullName 'pz.exe'
     Copy-Item "target/$target/release/pz.exe" $exe
-    Copy-Item 'QUICKSTART.md' $stage.FullName
+    Copy-Item 'QUICKSTART.md', 'LICENSE' $stage.FullName
 
     cargo-about generate --locked --fail --config packaging/about.toml `
         --output-file (Join-Path $stage.FullName 'THIRD-PARTY-NOTICES.txt') packaging/notices.hbs

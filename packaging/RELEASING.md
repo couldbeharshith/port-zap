@@ -32,7 +32,7 @@ For Cargo, use `cargo install --path . --locked` from the checkout. Check the Wi
 
 ## Release sequence
 
-1. Choose the project license and add it to the repository. Update the Cargo, npm, wheel, and WinGet metadata before publishing. Remove `publish = false` from Cargo once publication is approved.
+1. Confirm the release includes the project's MIT license. Remove `publish = false` from Cargo before the first crates.io publication.
 2. Build and verify the candidate on Windows x64. The staging scripts take the package version from `Cargo.toml`. Use Node.js with npm, Python with `wheel`, PowerShell 7, and cargo-about 0.9.3.
 
    ```powershell

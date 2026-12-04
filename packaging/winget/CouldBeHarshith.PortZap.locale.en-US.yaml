@@ -6,7 +6,8 @@ Publisher: CouldBeHarshith
 PublisherUrl: https://github.com/couldbeharshith
 PackageName: Port Zap
 PackageUrl: https://github.com/couldbeharshith/port-zap
-License: Proprietary
+License: MIT
+LicenseUrl: https://github.com/couldbeharshith/port-zap/blob/v@VERSION@/LICENSE
 ShortDescription: Inspect Windows ports and stop development servers by project
 ManifestType: defaultLocale
 ManifestVersion: 1.9.0

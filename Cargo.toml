@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
 publish = false
+license = "MIT"
 description = "Inspect Windows ports and stop development servers by project"
 repository = "https://github.com/couldbeharshith/port-zap"
 readme = "README.md"
@@ -16,6 +17,7 @@ include = [
     "/Cargo.lock",
     "/README.md",
     "/QUICKSTART.md",
+    "/LICENSE",
 ]
 
 [[bin]]

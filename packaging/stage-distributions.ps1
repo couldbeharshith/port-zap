@@ -25,7 +25,7 @@ try {
     $package.version = $version
     $package | ConvertTo-Json | Set-Content (Join-Path $npm.FullName 'package.json')
     Copy-Item (Join-Path $bundle.FullName 'QUICKSTART.md') (Join-Path $npm.FullName 'README.md')
-    Copy-Item (Join-Path $bundle.FullName 'pz.exe'), (Join-Path $bundle.FullName 'THIRD-PARTY-NOTICES.txt') $npm.FullName
+    Copy-Item 'LICENSE', (Join-Path $bundle.FullName 'pz.exe'), (Join-Path $bundle.FullName 'THIRD-PARTY-NOTICES.txt') $npm.FullName
     npm pack $npm.FullName --ignore-scripts --pack-destination $output.FullName
 
     # Wheel installers put .data/scripts on the environment's Scripts path.
@@ -35,13 +35,15 @@ try {
     $licenses = Join-Path $distInfo 'licenses'
     New-Item -ItemType Directory -Force -Path $scripts, $licenses | Out-Null
     Copy-Item (Join-Path $bundle.FullName 'pz.exe') $scripts
-    Copy-Item (Join-Path $bundle.FullName 'THIRD-PARTY-NOTICES.txt') $licenses
+    Copy-Item 'LICENSE', (Join-Path $bundle.FullName 'THIRD-PARTY-NOTICES.txt') $licenses
     @"
 Metadata-Version: 2.4
 Name: port-zap
 Version: $version
 Summary: Inspect Windows ports and stop development servers by project
 Project-URL: Repository, https://github.com/couldbeharshith/port-zap
+License-Expression: MIT
+License-File: LICENSE
 License-File: THIRD-PARTY-NOTICES.txt
 
 "@ | Set-Content (Join-Path $distInfo 'METADATA')
