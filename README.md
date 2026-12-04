@@ -16,6 +16,12 @@ bun add -g @couldbeharshith/port-zap
 
 Open a new terminal and run `pz --help`. [Package on npm](https://www.npmjs.com/package/@couldbeharshith/port-zap)
 
+If npm returns a 404 for the package name, install version 0.1.0 directly from the npm registry tarball.
+
+```powershell
+npm install -g https://registry.npmjs.org/@couldbeharshith/port-zap/-/port-zap-0.1.0.tgz
+```
+
 ### Portable ZIP
 
 Sign in to GitHub, open the latest successful run on `main`, and download **port-zap-windows-x64** under **Artifacts**. The ZIP contains `pz.exe`, its SHA-256 checksum, a quick guide, and dependency notices. The executable runs without Python, Rust, or a separate Visual C++ Redistributable install. [Windows x64 builds](https://github.com/couldbeharshith/port-zap/actions/workflows/windows-x64.yml?query=branch%3Amain+is%3Asuccess)
