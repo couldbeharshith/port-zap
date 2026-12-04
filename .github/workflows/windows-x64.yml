@@ -34,3 +34,22 @@ jobs:
         run: cargo test --locked --target x86_64-pc-windows-msvc
       - name: Lint Rust
         run: cargo clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+      - name: Install cargo-about
+        run: |
+          $asset = 'cargo-about-0.9.3-x86_64-pc-windows-msvc'
+          $archive = Join-Path $env:RUNNER_TEMP "$asset.tar.gz"
+          Invoke-WebRequest "https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/$asset.tar.gz" -OutFile $archive
+          $expected = '9e2942533ef1c592c4a70bdb384cae1550a3f5fc9ae40379b6662e3d2f16fe02'
+          if ((Get-FileHash -LiteralPath $archive).Hash -ne $expected) {
+              throw 'cargo-about archive checksum mismatch'
+          }
+          tar -xf $archive -C $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Join-Path $env:RUNNER_TEMP $asset | Out-File -FilePath $env:GITHUB_PATH -Append
+      - name: Stage and smoke-test Windows bundle
+        run: pwsh -NoProfile -File packaging/stage-windows-x64.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: port-zap-windows-x64
+          path: target/port-zap-windows-x64/
+          if-no-files-found: error
