@@ -11,6 +11,7 @@ mod windows;
 use std::{
     io::{self, Write},
     process::ExitCode,
+    time::{Duration, Instant},
 };
 
 fn inspect_cli(options: &args::Options) -> std::io::Result<ExitCode> {
@@ -39,11 +40,7 @@ fn inspect_cli(options: &args::Options) -> std::io::Result<ExitCode> {
     run_snapshots(
         options,
         || inspect::snapshot(options),
-        || {
-            interrupt
-                .recv_timeout(std::time::Duration::from_secs(options.interval))
-                .is_ok()
-        },
+        |delay| interrupt.recv_timeout(delay).is_ok(),
         &mut io::BufWriter::new(io::stdout().lock()),
     )
 }
@@ -51,17 +48,18 @@ fn inspect_cli(options: &args::Options) -> std::io::Result<ExitCode> {
 fn run_snapshots(
     options: &args::Options,
     mut snapshot: impl FnMut() -> std::io::Result<inspect::Snapshot>,
-    mut interrupted: impl FnMut() -> bool,
+    mut interrupted: impl FnMut(Duration) -> bool,
     out: &mut impl std::io::Write,
 ) -> std::io::Result<ExitCode> {
+    let interval = Duration::from_secs(options.interval);
     let mut previous = None;
     loop {
+        let start = Instant::now();
         let snapshot = snapshot()?;
         previous = Some(display::show(options, &snapshot, previous.as_ref(), out)?);
-        if !options.watch {
-            return Ok(ExitCode::SUCCESS);
-        }
-        if interrupted() {
+        // Schedule from frame start; skip missed ticks after a slow snapshot.
+        let delay = interval.checked_sub(start.elapsed()).unwrap_or(interval);
+        if interrupted(delay) {
             return Ok(ExitCode::from(130));
         }
     }

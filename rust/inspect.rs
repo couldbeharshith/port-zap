@@ -535,7 +535,10 @@ mod tests {
         let code = crate::run_snapshots(
             &opts,
             || Ok(snapshots.next().unwrap()),
-            || waits.next().unwrap(),
+            |delay| {
+                assert!(delay <= std::time::Duration::from_secs(opts.interval));
+                waits.next().unwrap()
+            },
             &mut out,
         )
         .unwrap();
