@@ -16,12 +16,6 @@ bun add -g @couldbeharshith/port-zap
 
 Open a new terminal and run `pz --help`. [Package on npm](https://www.npmjs.com/package/@couldbeharshith/port-zap)
 
-If npm returns a 404 for the package name, install version 1.0.0 directly from the npm registry tarball.
-
-```powershell
-npm install -g https://registry.npmjs.org/@couldbeharshith/port-zap/-/port-zap-1.0.0.tgz
-```
-
 ### Portable ZIP
 
 Sign in to GitHub, open the latest successful run on `main`, and download **port-zap-windows-x64** under **Artifacts**. The ZIP contains `pz.exe`, its SHA-256 checksum, a quick guide, and dependency notices. The executable runs without Python, Rust, or a separate Visual C++ Redistributable install. [Windows x64 builds](https://github.com/couldbeharshith/port-zap/actions/workflows/windows-x64.yml?query=branch%3Amain+is%3Asuccess)
@@ -38,14 +32,16 @@ if ((Get-FileHash .\pz.exe -Algorithm SHA256).Hash -ne $expected) {
 
 For a per-user installation and examples you can run from your own projects, see the [quick guide](QUICKSTART.md).
 
-### Install with Cargo from Git
+### Cargo
 
 This install requires Rust 1.89 or newer and the x64 MSVC build tools.
 
 ```powershell
-cargo install --locked --git https://github.com/couldbeharshith/port-zap.git --branch main
+cargo install port-zap --locked
 pz --help
 ```
+
+[Package on crates.io](https://crates.io/crates/port-zap)
 
 ### Install a preview package
 
@@ -58,12 +54,11 @@ Download **port-zap-distribution-preview** from the same workflow run. Extract i
 
 ### Registry commands after publication
 
-WinGet submission and publication to crates.io and PyPI are pending.
+WinGet submission and PyPI publication are pending.
 
 | Manager | Install |
 | --- | --- |
 | WinGet | `winget install --id CouldBeHarshith.PortZap --exact --source winget` |
-| Cargo | `cargo install port-zap --locked` |
 | uv | `uv tool install port-zap` |
 | pip | `py -3 -m pip install port-zap` |
 

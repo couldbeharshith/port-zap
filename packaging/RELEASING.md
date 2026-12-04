@@ -14,7 +14,7 @@ The npm package is `@couldbeharshith/port-zap`. The crate and PyPI project use `
 | uv | `uv tool install port-zap` |
 | pip | `py -3 -m pip install port-zap` |
 
-npm is live. WinGet, crates.io, and PyPI are pending. Open a new terminal after installing and check `pz --help`. With pip, `pz.exe` goes into the selected Python environment's Scripts directory. Activate that environment or put its Scripts directory on PATH. With uv, run `uv tool update-shell` if its tool directory is missing from PATH.
+npm and crates.io are live. WinGet and PyPI are pending. Open a new terminal after installing and check `pz --help`. With pip, `pz.exe` goes into the selected Python environment's Scripts directory. Activate that environment or put its Scripts directory on PATH. With uv, run `uv tool update-shell` if its tool directory is missing from PATH.
 
 ## Try a branch build
 
