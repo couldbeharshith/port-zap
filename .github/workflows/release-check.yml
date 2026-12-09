@@ -2,6 +2,10 @@ name: Cross-platform release checks
 
 on: [push, pull_request, workflow_dispatch]
 
+concurrency:
+  group: release-check-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

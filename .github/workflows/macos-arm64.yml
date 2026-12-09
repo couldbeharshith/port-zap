@@ -76,7 +76,10 @@ jobs:
           echo "$RUNNER_TEMP/$asset" >> "$GITHUB_PATH"
       - name: Install cargo-about for Intel
         if: matrix.arch == 'x64'
-        run: cargo +stable install cargo-about --version 0.9.3 --locked
+        run: |
+          install_root="$RUNNER_TEMP/port-zap-about"
+          cargo +stable install cargo-about --version 0.9.3 --locked --root "$install_root"
+          echo "$install_root/bin" >> "$GITHUB_PATH"
       - name: Stage macOS packages
         if: matrix.package
         run: bash packaging/stage-macos.sh "$PZ_ARCH"
