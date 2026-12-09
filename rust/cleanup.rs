@@ -83,6 +83,7 @@ struct Protection {
     #[cfg(windows)]
     caller: Info,
     ancestors: BTreeSet<u32>,
+    #[cfg(not(target_os = "linux"))]
     services: BTreeSet<u32>,
     parents: BTreeMap<u32, u32>,
 }
@@ -103,6 +104,7 @@ impl Protection {
             caller: _caller,
             ancestors,
             parents,
+            #[cfg(not(target_os = "linux"))]
             services: platform::services()?,
         })
     }
@@ -120,7 +122,11 @@ fn eligible(
     ctx: &Protection,
     scope: Option<&Path>,
 ) -> io::Result<Option<PathBuf>> {
-    if pid <= 4 || ctx.ancestors.contains(&pid) || ctx.services.contains(&pid) {
+    if pid <= 4 || ctx.ancestors.contains(&pid) {
+        return Err(io::Error::other("system, service, or calling process"));
+    }
+    #[cfg(not(target_os = "linux"))]
+    if ctx.services.contains(&pid) {
         return Err(io::Error::other("system, service, or calling process"));
     }
     #[cfg(windows)]
@@ -131,7 +137,7 @@ fn eligible(
     {
         return Err(io::Error::other("another account or Windows session"));
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     platform::verify_account(pid)?;
     let (Some(exe), Some(cwd), Some(_birth)) = (&i.exe, &i.cwd, i.birth) else {
         return Err(io::Error::other("incomplete identity"));
@@ -160,7 +166,7 @@ fn eligible(
                     | ".cursor"
             )
         });
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     let protected = platform::protected_image(&exe, &i.stem);
     if protected || recognition::shared(&i.stem).is_some() {
         return Err(io::Error::other(
@@ -212,7 +218,7 @@ fn reload_children(
     _infos: &BTreeMap<u32, Info>,
 ) -> Vec<u32> {
     let children = ctx.children(owner);
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     let children = children
         .into_iter()
         .filter(|pid| {
@@ -220,7 +226,8 @@ fn reload_children(
                 child.parent == Some(owner)
                     && child.cwd == _info.cwd
                     && child.exe == _info.exe
-                    && child.birth > _info.birth
+                    && child.birth.is_some()
+                    && child.birth >= _info.birth
                     && recognition::python(&child.stem)
                     && recognition::resource_tracker(&child.cmd)
             })
@@ -249,7 +256,7 @@ fn owns(rows: &[Endpoint], current: &[Endpoint]) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn shares_listener(row: &Endpoint, pid: u32, current: &[Endpoint]) -> bool {
     row.socket != 0 && row.state == "Listen" && current.contains(&Endpoint { pid, ..row.clone() })
 }
@@ -257,7 +264,7 @@ fn shares_listener(row: &Endpoint, pid: u32, current: &[Endpoint]) -> bool {
 fn recheck_sockets(opts: &Options, rows: &[Endpoint], _worker: Option<&Owner>) -> io::Result<()> {
     let current = inspect::endpoints(opts)?;
     owns(rows, &current)?;
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     if let Some(worker) = _worker
         && !rows
             .iter()
@@ -350,7 +357,7 @@ fn recheck(
     .into_iter()
     .flatten()
     .map(Pid::from_u32);
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     let pids = pids.chain(
         target
             .worker
@@ -383,7 +390,7 @@ fn recheck(
     recheck_sockets(opts, &target.rows, worker)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn group_reload_owners(owners: &mut BTreeMap<u32, Vec<Endpoint>>, infos: &BTreeMap<u32, Info>) {
     let duplicates: Vec<_> = owners
         .iter()
@@ -409,7 +416,7 @@ fn group_reload_owners(owners: &mut BTreeMap<u32, Vec<Endpoint>>, infos: &BTreeM
 }
 
 pub fn run(opts: &Options) -> io::Result<ExitCode> {
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     platform::ensure_cleanup_supported()?;
     let scope = (opts.dev && !opts.all)
         .then(|| projects::project(&env::current_dir()?))
@@ -420,13 +427,7 @@ pub fn run(opts: &Options) -> io::Result<ExitCode> {
             out,
             "Dev cleanup scope: {}",
             scope.as_ref().map_or_else(
-                || {
-                    if cfg!(windows) {
-                        "all projects in your Windows session".into()
-                    } else {
-                        "all projects in your macOS audit session".into()
-                    }
-                },
+                || format!("all projects in your {}", platform::SESSION_LABEL),
                 |p| display::safe(&p.display().to_string())
             )
         )?;
@@ -444,7 +445,7 @@ pub fn run(opts: &Options) -> io::Result<ExitCode> {
     for e in rows {
         owners.entry(e.pid).or_default().push(e);
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     if opts.dev {
         group_reload_owners(&mut owners, &infos);
     }
@@ -455,7 +456,7 @@ pub fn run(opts: &Options) -> io::Result<ExitCode> {
         .ok_or_else(|| io::Error::other("missing caller identity"))?;
     let ctx = Protection::with_caller(caller.clone())?;
     for (pid, rows) in owners {
-        #[cfg(target_os = "macos")]
+        #[cfg(unix)]
         if opts.dev
             && infos.get(&pid).is_some_and(|info| {
                 info.app == Some("Uvicorn/FastAPI")
@@ -677,7 +678,7 @@ mod tests {
             local: "127.0.0.1".into(),
             remote: String::new(),
             remote_port: 0,
-            #[cfg(target_os = "macos")]
+            #[cfg(unix)]
             socket: 1,
         };
         assert!(

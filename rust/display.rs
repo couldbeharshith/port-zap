@@ -69,7 +69,7 @@ fn command(args: &[String]) -> String {
         .join(" ")
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn command(args: &[String]) -> String {
     args.iter()
         .map(|arg| {

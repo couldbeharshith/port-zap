@@ -49,7 +49,7 @@ fn is_fd(value: &str) -> bool {
     !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 pub fn resource_tracker(cmd: &[String]) -> bool {
     let mut args = cmd.iter().skip(1).skip_while(|s| py_flag(s));
     args.next().is_some_and(|arg| arg == "-c")
@@ -274,7 +274,7 @@ mod tests {
         assert!(!worker(&cmd, 123));
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     #[test]
     fn tracker_requires_exact_python_bootstrap() {
         let args = [

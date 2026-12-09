@@ -16,6 +16,8 @@ pub use process::{
     Pinned, ensure_cleanup_supported, interactive_input, protected_image, services, verify_account,
 };
 
+pub const SESSION_LABEL: &str = "macOS audit session";
+
 const PROC_ALL_PIDS: u32 = 1;
 const PROX_FDTYPE_SOCKET: u32 = 2;
 const PROC_PIDFDSOCKETINFO: c_int = 3;

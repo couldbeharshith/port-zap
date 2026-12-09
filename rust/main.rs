@@ -1,9 +1,12 @@
 #[cfg(not(any(
     all(windows, target_arch = "x86_64"),
     all(windows, target_arch = "aarch64", target_env = "msvc"),
-    all(target_os = "macos", target_arch = "aarch64")
+    all(
+        any(target_os = "linux", target_os = "macos"),
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
 )))]
-compile_error!("Port Zap supports Windows x64, Windows ARM64 (MSVC), and macOS ARM64.");
+compile_error!("Port Zap supports x64 and ARM64 on Windows, macOS, and Linux.");
 
 mod args;
 mod cleanup;
@@ -12,6 +15,7 @@ mod free;
 mod inspect;
 #[cfg_attr(windows, path = "windows.rs")]
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
 mod platform;
 
 use std::{

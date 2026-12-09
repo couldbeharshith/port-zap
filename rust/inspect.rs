@@ -17,7 +17,7 @@ pub struct Endpoint {
     pub local: String,
     pub remote: String,
     pub remote_port: u16,
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     pub socket: u64,
 }
 fn protocols(opts: &Options) -> (bool, bool) {
@@ -59,7 +59,7 @@ pub fn endpoints(opts: &Options) -> io::Result<Vec<Endpoint>> {
                 local: r.local.to_string(),
                 remote,
                 remote_port,
-                #[cfg(target_os = "macos")]
+                #[cfg(unix)]
                 socket: r.socket,
             });
         }
@@ -473,7 +473,7 @@ mod tests {
             local: "127.0.0.1".into(),
             remote: String::new(),
             remote_port: 0,
-            #[cfg(target_os = "macos")]
+            #[cfg(unix)]
             socket: 1,
         }
     }

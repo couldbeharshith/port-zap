@@ -1,4 +1,4 @@
-#![cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#![cfg(unix)]
 
 use serde_json::Value;
 use std::{
@@ -31,6 +31,7 @@ fn expect(output: Output, code: i32) -> String {
     stdout
 }
 
+#[cfg(target_os = "macos")]
 fn cleanup_available() -> bool {
     let available = unsafe {
         !libc::dlsym(libc::RTLD_DEFAULT, c"proc_signal_with_audittoken".as_ptr()).is_null()
@@ -40,6 +41,16 @@ fn cleanup_available() -> bool {
         "this runner must expose Darwin audit-token signaling"
     );
     available
+}
+
+#[cfg(target_os = "linux")]
+fn cleanup_available() -> bool {
+    let unprivileged = unsafe { libc::geteuid() } != 0;
+    assert!(
+        unprivileged || std::env::var_os("PZ_TEST_REQUIRE_LINUX_CLEANUP").is_none(),
+        "run Linux cleanup tests as a regular user"
+    );
+    unprivileged
 }
 
 struct Server {
@@ -201,9 +212,12 @@ fn project_cleanup_previews_then_releases_only_its_listener() {
     let base = tempfile::tempdir().unwrap();
     let mut app = Server::launch(base.path(), "app", "app.py", false);
     if !cleanup_available() {
-        let output = pz(&app.cwd, &[&app.port.to_string(), "-dev", "--dry-run"]);
-        assert!(String::from_utf8_lossy(&output.stderr).contains("audit-token signaling"));
-        expect(output, 1);
+        #[cfg(target_os = "macos")]
+        {
+            let output = pz(&app.cwd, &[&app.port.to_string(), "-dev", "--dry-run"]);
+            assert!(String::from_utf8_lossy(&output.stderr).contains("audit-token signaling"));
+            expect(output, 1);
+        }
         assert!(app.running());
         return;
     }

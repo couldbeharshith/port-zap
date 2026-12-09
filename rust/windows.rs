@@ -9,6 +9,8 @@ use windows_sys::Win32::{
     System::{Diagnostics::ToolHelp::*, Services::*, Threading::*},
 };
 
+pub const SESSION_LABEL: &str = "Windows session";
+
 fn checked(ok: i32) -> io::Result<()> {
     if ok == 0 {
         Err(io::Error::last_os_error())
