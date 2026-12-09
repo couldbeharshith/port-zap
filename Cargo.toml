@@ -4,10 +4,10 @@ version = "1.0.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
-description = "Inspect Windows ports and stop development servers by project"
+description = "Inspect local TCP and UDP ports and stop development servers by project"
 repository = "https://github.com/couldbeharshith/port-zap"
 readme = "README.md"
-keywords = ["windows", "ports", "tcp", "udp", "cli"]
+keywords = ["ports", "tcp", "udp", "cli", "devtools"]
 categories = ["command-line-utilities", "development-tools"]
 include = [
     "/rust/",
