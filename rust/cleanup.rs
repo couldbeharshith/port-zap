@@ -15,6 +15,7 @@ use std::{
 };
 use sysinfo::Pid;
 
+#[cfg(windows)]
 const PROTECTED: &[&str] = &[
     "audiodg",
     "bash",
@@ -79,13 +80,14 @@ const PROTECTED: &[&str] = &[
 ];
 
 struct Protection {
+    #[cfg(windows)]
     caller: Info,
     ancestors: BTreeSet<u32>,
     services: BTreeSet<u32>,
     parents: BTreeMap<u32, u32>,
 }
 impl Protection {
-    fn with_caller(caller: Info) -> io::Result<Self> {
+    fn with_caller(_caller: Info) -> io::Result<Self> {
         let caller_pid = std::process::id();
         let parents = platform::parents()?;
         let mut ancestors = BTreeSet::new();
@@ -97,7 +99,8 @@ impl Protection {
             pid = *parent;
         }
         Ok(Self {
-            caller,
+            #[cfg(windows)]
+            caller: _caller,
             ancestors,
             parents,
             services: platform::services()?,
@@ -120,6 +123,7 @@ fn eligible(
     if pid <= 4 || ctx.ancestors.contains(&pid) || ctx.services.contains(&pid) {
         return Err(io::Error::other("system, service, or calling process"));
     }
+    #[cfg(windows)]
     if i.session.unwrap_or(0) == 0
         || i.session != ctx.caller.session
         || i.user.is_none()
@@ -127,6 +131,8 @@ fn eligible(
     {
         return Err(io::Error::other("another account or Windows session"));
     }
+    #[cfg(target_os = "macos")]
+    platform::verify_account(pid)?;
     let (Some(exe), Some(cwd), Some(_birth)) = (&i.exe, &i.cwd, i.birth) else {
         return Err(io::Error::other("incomplete identity"));
     };
@@ -134,11 +140,12 @@ fn eligible(
         return Err(io::Error::other("incomplete identity"));
     }
     let exe = projects::local(exe)?;
+    #[cfg(windows)]
     let system = projects::local(Path::new(
         &env::var_os("SystemRoot").ok_or_else(|| io::Error::other("missing system directory"))?,
     ))?;
-    if PROTECTED.binary_search(&i.stem.as_str()).is_ok()
-        || recognition::shared(&i.stem).is_some()
+    #[cfg(windows)]
+    let protected = PROTECTED.binary_search(&i.stem.as_str()).is_ok()
         || exe.starts_with(system)
         || exe.components().any(|p| {
             matches!(
@@ -152,8 +159,10 @@ fn eligible(
                     | ".vscode"
                     | ".cursor"
             )
-        })
-    {
+        });
+    #[cfg(target_os = "macos")]
+    let protected = platform::protected_image(&exe, &i.stem);
+    if protected || recognition::shared(&i.stem).is_some() {
         return Err(io::Error::other(
             "protected system, desktop, or shared-service process",
         ));
@@ -317,6 +326,8 @@ fn recheck(
 }
 
 pub fn run(opts: &Options) -> io::Result<ExitCode> {
+    #[cfg(target_os = "macos")]
+    platform::ensure_cleanup_supported()?;
     let scope = (opts.dev && !opts.all)
         .then(|| projects::project(&env::current_dir()?))
         .transpose()?;
@@ -326,7 +337,13 @@ pub fn run(opts: &Options) -> io::Result<ExitCode> {
             out,
             "Dev cleanup scope: {}",
             scope.as_ref().map_or_else(
-                || "all projects in your Windows session".into(),
+                || {
+                    if cfg!(windows) {
+                        "all projects in your Windows session".into()
+                    } else {
+                        "all projects in your macOS audit session".into()
+                    }
+                },
                 |p| display::safe(&p.display().to_string())
             )
         )?;
@@ -460,7 +477,7 @@ pub fn run(opts: &Options) -> io::Result<ExitCode> {
                 .collect();
             if !pids.is_empty() {
                 failed = true;
-                writeln!(out, "{port}/{proto}: Windows still reports PID(s) {pids:?}")?;
+                writeln!(out, "{port}/{proto}: still owned by PID(s) {pids:?}")?;
             } else if free::bindable(port, proto == "TCP", proto == "UDP")? {
                 writeln!(out, "{port}/{proto}: available")?;
             } else {
@@ -474,6 +491,7 @@ pub fn run(opts: &Options) -> io::Result<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     #[test]
     fn force_preserves_identity_and_system_protections() {
         let opts = Options {

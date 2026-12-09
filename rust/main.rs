@@ -5,7 +5,6 @@
 compile_error!("Port Zap supports Windows x64 and macOS ARM64.");
 
 mod args;
-#[cfg(windows)]
 mod cleanup;
 mod display;
 mod free;
@@ -26,13 +25,7 @@ fn inspect_cli(options: &args::Options) -> std::io::Result<ExitCode> {
         if options.free {
             free::run(options, io::stdout().lock())?;
         } else if options.kill {
-            #[cfg(windows)]
             return cleanup::run(options);
-            #[cfg(target_os = "macos")]
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "cleanup unavailable on macOS",
-            ));
         } else {
             let snapshot = inspect::snapshot(options)?;
             display::show(
