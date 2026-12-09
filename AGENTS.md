@@ -1,6 +1,6 @@
 # Port Zap
 
-Port Zap (`pz`) is a local Windows x64 and Apple Silicon macOS CLI for inspecting TCP and UDP endpoints and stopping verified development servers. The primary workflow is `pz -dev -k` from the project to clear.
+Port Zap (`pz`) is a local Windows x64, Windows ARM64, and Apple Silicon macOS CLI for inspecting TCP and UDP endpoints and stopping verified development servers. The primary workflow is `pz -dev -k` from the project to clear.
 
 ## Code map
 

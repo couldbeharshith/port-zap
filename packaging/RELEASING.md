@@ -45,6 +45,20 @@ For Cargo, use `cargo install --path . --locked` from the checkout. Check the Wi
 3. Attach the exact `port-zap-windows-x64.zip` from the approved candidate to the matching GitHub Release tag, such as `v1.0.0`. The WinGet manifest uses that asset URL and the SHA-256 of the ZIP. Submit its three generated manifests to `microsoft/winget-pkgs` under `manifests/c/CouldBeHarshith/PortZap/<version>/`. Install by package ID after Microsoft accepts the submission.
 4. From authenticated maintainer environments, publish the crate with `cargo publish --locked`, publish the tarball with `npm publish <file.tgz> --access public`, and publish the wheel with `uv publish <file.whl>`. npm serves npm, pnpm, and Bun. PyPI serves pip and uv.
 
+## Windows ARM64 distribution
+
+Stage on a Windows 11 Arm runner with ARM64 MSVC build tools, ARM64 Node and Python, PowerShell 7, and cargo-about 0.9.3.
+
+```powershell
+pwsh -NoProfile -File packaging/stage-windows.ps1 -Architecture arm64
+pwsh -NoProfile -File packaging/stage-distributions.ps1 -Architecture arm64
+pwsh -NoProfile -File packaging/test-windows-distribution.ps1 -Architecture arm64
+```
+
+The preview includes `port-zap-windows-arm64.zip`, the `@couldbeharshith/port-zap-win32-arm64` npm tarball, the `win_arm64` wheel, and ARM64 WinGet manifests. Publish both Windows wheels under the same PyPI version. The x64 and ARM64 npm tarballs have separate package names.
+
+For a WinGet release offering both architectures, place both staged ZIPs in the same version directory. Rerun `stage-distributions.ps1` with `-IncludeBothArchitectures` on either target, then validate the combined manifests in `winget/`. Attach both ZIPs to the matching release tag before submitting the manifest.
+
 ## Apple Silicon macOS distribution
 
 Stage on native ARM64 macOS with Rust 1.89, cargo-about 0.9.3, Node.js with npm, and Python 3.11 or later with wheel installed.
