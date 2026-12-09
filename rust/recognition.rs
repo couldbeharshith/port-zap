@@ -19,7 +19,7 @@ pub fn node(name: &str) -> bool {
 fn py_flag(s: &str) -> bool {
     matches!(s, "-u" | "-B" | "-O" | "-OO" | "-I" | "-E" | "-s")
 }
-pub fn worker(cmd: &[String], parent: u32) -> bool {
+pub fn worker(cmd: &[String], _parent: u32) -> bool {
     let mut args = cmd.iter().skip(1).skip_while(|s| py_flag(s));
     if args.next().map(String::as_str) != Some("-c") {
         return false;
@@ -27,13 +27,37 @@ pub fn worker(cmd: &[String], parent: u32) -> bool {
     let Some(code) = args.next() else {
         return false;
     };
-    let prefix = format!(
-        "from multiprocessing.spawn import spawn_main; spawn_main(parent_pid={parent}, pipe_handle="
-    );
-    code.strip_prefix(&prefix)
+    #[cfg(windows)]
+    let bootstrap = code
+        .strip_prefix(&format!(
+            "from multiprocessing.spawn import spawn_main; spawn_main(parent_pid={_parent}, pipe_handle="
+        ))
         .and_then(|s| s.strip_suffix(')'))
-        .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        .is_some_and(is_fd);
+    #[cfg(not(windows))]
+    let bootstrap = code
+        .strip_prefix("from multiprocessing.spawn import spawn_main; spawn_main(tracker_fd=")
+        .and_then(|s| s.strip_suffix(')'))
+        .and_then(|s| s.split_once(", pipe_handle="))
+        .is_some_and(|(tracker, pipe)| is_fd(tracker) && is_fd(pipe));
+    bootstrap
         && args.next().map(String::as_str) == Some("--multiprocessing-fork")
+        && args.next().is_none()
+}
+
+fn is_fd(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
+}
+
+#[cfg(target_os = "macos")]
+pub fn resource_tracker(cmd: &[String]) -> bool {
+    let mut args = cmd.iter().skip(1).skip_while(|s| py_flag(s));
+    args.next().is_some_and(|arg| arg == "-c")
+        && args.next().is_some_and(|code| {
+            code.strip_prefix("from multiprocessing.resource_tracker import main;main(")
+                .and_then(|s| s.strip_suffix(')'))
+                .is_some_and(is_fd)
+        })
         && args.next().is_none()
 }
 pub fn app(name: &str, cmd: &[String], cwd: Option<&Path>) -> Option<&'static str> {
@@ -236,13 +260,31 @@ mod tests {
     }
     #[test]
     fn exact_reload_parent() {
+        #[cfg(windows)]
         let bootstrap = "from multiprocessing.spawn import spawn_main; spawn_main(parent_pid=123, pipe_handle=52)";
+        #[cfg(not(windows))]
+        let bootstrap = "from multiprocessing.spawn import spawn_main; spawn_main(tracker_fd=3, pipe_handle=52)";
         let mut cmd = ["python", "-B", "-c", bootstrap, "--multiprocessing-fork"]
             .map(String::from)
             .to_vec();
         assert!(worker(&cmd, 123));
+        #[cfg(windows)]
         assert!(!worker(&cmd, 12));
         cmd.push("extra".into());
         assert!(!worker(&cmd, 123));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn tracker_requires_exact_python_bootstrap() {
+        let args = [
+            "python3",
+            "-c",
+            "from multiprocessing.resource_tracker import main;main(5)",
+        ]
+        .map(String::from);
+        assert!(resource_tracker(&args));
+        assert!(!worker(&args, 123));
+        assert!(!resource_tracker(&args[..2]));
     }
 }

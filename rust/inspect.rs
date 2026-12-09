@@ -17,6 +17,8 @@ pub struct Endpoint {
     pub local: String,
     pub remote: String,
     pub remote_port: u16,
+    #[cfg(target_os = "macos")]
+    pub socket: u64,
 }
 fn protocols(opts: &Options) -> (bool, bool) {
     (
@@ -57,6 +59,8 @@ pub fn endpoints(opts: &Options) -> io::Result<Vec<Endpoint>> {
                 local: r.local.to_string(),
                 remote,
                 remote_port,
+                #[cfg(target_os = "macos")]
+                socket: r.socket,
             });
         }
     };
@@ -182,6 +186,7 @@ pub fn processes(pids: Option<&[Pid]>, safety: bool) -> BTreeMap<u32, Info> {
             }
             let launcher = infos.get(&parent)?;
             (launcher.app == Some("Uvicorn/FastAPI")
+                && launcher.cmd.iter().skip(1).any(|arg| arg == "--reload")
                 && info.cwd.is_some()
                 && info.cwd == launcher.cwd
                 && port_zap::projects::app_project(launcher.cwd.as_deref()?, &launcher.cmd).is_ok())
@@ -468,6 +473,8 @@ mod tests {
             local: "127.0.0.1".into(),
             remote: String::new(),
             remote_port: 0,
+            #[cfg(target_os = "macos")]
+            socket: 1,
         }
     }
     #[test]

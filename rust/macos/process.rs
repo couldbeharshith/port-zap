@@ -87,6 +87,10 @@ pub fn verify_account(pid: u32) -> io::Result<()> {
 }
 
 pub fn protected_image(exe: &Path, stem: &str) -> bool {
+    let python_framework = port_zap::recognition::python(stem)
+        && exe
+            .components()
+            .any(|part| part.as_os_str() == "Python.framework");
     matches!(
         stem,
         "bash"
@@ -120,7 +124,8 @@ pub fn protected_image(exe: &Path, stem: &str) -> bool {
     .any(|dir| exe.starts_with(dir))
         || exe.components().any(|part| {
             let name = part.as_os_str().to_string_lossy().to_ascii_lowercase();
-            name.ends_with(".app") || matches!(name.as_str(), ".vscode" | ".cursor" | "docker")
+            (name.ends_with(".app") && !(python_framework && name == "python.app"))
+                || matches!(name.as_str(), ".vscode" | ".cursor" | "docker")
         })
 }
 

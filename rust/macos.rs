@@ -30,6 +30,7 @@ pub struct SocketRow {
     pub local: IpAddr,
     pub remote: Option<(IpAddr, u16)>,
     pub state: &'static str,
+    pub socket: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -289,6 +290,7 @@ pub fn visit_sockets(table: SocketTable, mut visit: impl FnMut(SocketRow)) -> io
                         remote: (peer != 0 && !matches!(state, "Bound" | "Listen"))
                             .then_some((remote, peer)),
                         state,
+                        socket: socket.socket,
                     }
                 }));
             }

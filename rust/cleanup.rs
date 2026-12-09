@@ -204,6 +204,31 @@ struct Target {
     root: PathBuf,
     rows: Vec<Endpoint>,
 }
+
+fn reload_children(
+    ctx: &Protection,
+    owner: u32,
+    _info: &Info,
+    _infos: &BTreeMap<u32, Info>,
+) -> Vec<u32> {
+    let children = ctx.children(owner);
+    #[cfg(target_os = "macos")]
+    let children = children
+        .into_iter()
+        .filter(|pid| {
+            !_infos.get(pid).is_some_and(|child| {
+                child.parent == Some(owner)
+                    && child.cwd == _info.cwd
+                    && child.exe == _info.exe
+                    && child.birth > _info.birth
+                    && recognition::python(&child.stem)
+                    && recognition::resource_tracker(&child.cmd)
+            })
+        })
+        .collect();
+    children
+}
+
 fn metadata(parent: u32, child: Option<u32>) -> BTreeMap<u32, Info> {
     let pids = std::iter::once(parent)
         .chain(child)
@@ -243,7 +268,7 @@ fn plan(
         && info.app == Some("Uvicorn/FastAPI")
         && info.cmd.iter().skip(1).any(|s| s == "--reload");
     let child = if reload {
-        let children = ctx.children(pid);
+        let children = reload_children(ctx, pid, info, infos);
         let &[child] = children.as_slice() else {
             return Err(io::Error::other("ambiguous reload worker"));
         };
@@ -296,15 +321,26 @@ fn recheck(
     let owner = &target.owner;
     let worker = target.worker.as_ref().filter(|_| with_worker);
     let caller_pid = std::process::id();
-    let pids: Vec<_> = [
+    let pids = [
         Some(owner.pid),
         worker.map(|w| w.pid).or(owner.info.parent),
         Some(caller_pid),
     ]
     .into_iter()
     .flatten()
-    .map(Pid::from_u32)
-    .collect();
+    .map(Pid::from_u32);
+    #[cfg(target_os = "macos")]
+    let pids = pids.chain(
+        target
+            .worker
+            .as_ref()
+            .map(|_| platform::parents())
+            .transpose()?
+            .into_iter()
+            .flatten()
+            .filter_map(|(pid, parent)| (parent == owner.pid).then_some(Pid::from_u32(pid))),
+    );
+    let pids: Vec<_> = pids.collect::<BTreeSet<_>>().into_iter().collect();
     let mut infos = inspect::processes(Some(&pids), true);
     let caller = infos
         .remove(&caller_pid)
@@ -318,11 +354,41 @@ fn recheck(
         }
     }
     if target.worker.is_some()
-        && ctx.children(owner.pid) != worker.iter().map(|p| p.pid).collect::<Vec<_>>()
+        && reload_children(&ctx, owner.pid, &owner.info, &infos)
+            != worker.iter().map(|p| p.pid).collect::<Vec<_>>()
     {
         return Err(io::Error::other("reload worker changed"));
     }
     owns(&target.rows, &inspect::endpoints(opts)?)
+}
+
+#[cfg(target_os = "macos")]
+fn group_reload_owners(owners: &mut BTreeMap<u32, Vec<Endpoint>>, infos: &BTreeMap<u32, Info>) {
+    let duplicates: Vec<_> = owners
+        .iter()
+        .filter_map(|(&pid, rows)| {
+            let info = infos.get(&pid)?;
+            let parent = info.parent?;
+            let parent_rows = owners.get(&parent)?;
+            if info.app == Some("Uvicorn/FastAPI")
+                && recognition::worker(&info.cmd, parent)
+                && rows.iter().all(|row| {
+                    row.socket != 0
+                        && parent_rows.contains(&Endpoint {
+                            pid: parent,
+                            ..row.clone()
+                        })
+                })
+            {
+                Some(pid)
+            } else {
+                None
+            }
+        })
+        .collect();
+    for pid in duplicates {
+        owners.remove(&pid);
+    }
 }
 
 pub fn run(opts: &Options) -> io::Result<ExitCode> {
@@ -361,6 +427,10 @@ pub fn run(opts: &Options) -> io::Result<ExitCode> {
     for e in rows {
         owners.entry(e.pid).or_default().push(e);
     }
+    #[cfg(target_os = "macos")]
+    if opts.dev {
+        group_reload_owners(&mut owners, &infos);
+    }
     let mut failed = false;
     let mut targets = Vec::new();
     let caller = infos
@@ -368,6 +438,22 @@ pub fn run(opts: &Options) -> io::Result<ExitCode> {
         .ok_or_else(|| io::Error::other("missing caller identity"))?;
     let ctx = Protection::with_caller(caller.clone())?;
     for (pid, rows) in owners {
+        #[cfg(target_os = "macos")]
+        if opts.dev
+            && infos.get(&pid).is_some_and(|info| {
+                info.app == Some("Uvicorn/FastAPI")
+                    && info
+                        .parent
+                        .is_some_and(|parent| recognition::worker(&info.cmd, parent))
+            })
+        {
+            writeln!(
+                out,
+                "Skipped PID {pid}: reload worker requires its verified supervisor"
+            )?;
+            failed = true;
+            continue;
+        }
         if opts.dev && infos.get(&pid).and_then(|i| i.app).is_none() && opts.ports.is_empty() {
             continue;
         }
@@ -574,6 +660,8 @@ mod tests {
             local: "127.0.0.1".into(),
             remote: String::new(),
             remote_port: 0,
+            #[cfg(target_os = "macos")]
+            socket: 1,
         };
         assert!(
             owns(
