@@ -32,6 +32,6 @@ if (!existsSync(binary)) {
   });
   child.once('close', (code, signal) => {
     process.off('SIGINT', interrupt);
-    process.exitCode = code ?? (signal in constants.signals ? 128 + constants.signals[signal] : 1);
+    process.exitCode = code !== null && code >= 0 ? code : (signal in constants.signals ? 128 + constants.signals[signal] : 1);
   });
 }
