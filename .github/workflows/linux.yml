@@ -47,7 +47,13 @@ jobs:
         run: |
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked
+          # Hosted agents run inside a system service. Start the fixtures in
+          # a user scope so the production service-owner check stays active.
+          uid="$(id -u)"
+          sudo systemctl start "user@$uid.service"
+          export XDG_RUNTIME_DIR="/run/user/$uid"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          systemd-run --user --scope cargo test --locked
           cargo package --locked
       - name: Build and stage a static Linux executable
         run: |

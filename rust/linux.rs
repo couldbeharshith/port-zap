@@ -34,6 +34,7 @@ fn pids() -> io::Result<impl Iterator<Item = u32>> {
 }
 
 struct ProcessStat {
+    state: u8,
     parent: u32,
     session: u32,
     start: u64,
@@ -47,8 +48,12 @@ fn stat(pid: u32) -> io::Result<ProcessStat> {
         .rposition(|&b| b == b')')
         .and_then(|end| std::str::from_utf8(data.get(end + 2..)?).ok())
         .ok_or_else(|| io::Error::other("invalid process stat"))?;
-    let mut fields = suffix.split_ascii_whitespace().skip(1);
     let invalid = || io::Error::other("incomplete process stat");
+    let mut fields = suffix.split_ascii_whitespace();
+    let state = fields
+        .next()
+        .and_then(|s| s.bytes().next())
+        .ok_or_else(invalid)?;
     let parent = fields
         .next()
         .and_then(|s| s.parse().ok())
@@ -62,6 +67,7 @@ fn stat(pid: u32) -> io::Result<ProcessStat> {
         .and_then(|s| s.parse().ok())
         .ok_or_else(invalid)?;
     Ok(ProcessStat {
+        state,
         parent,
         session,
         start,
@@ -80,7 +86,12 @@ pub fn started_micros(_ticks: u64) -> Option<i64> {
 
 pub fn parents() -> io::Result<BTreeMap<u32, u32>> {
     Ok(pids()?
-        .filter_map(|pid| Some((pid, stat(pid).ok()?.parent)))
+        .filter_map(|pid| {
+            let info = stat(pid).ok()?;
+            // A reloader can leave a terminated worker as a zombie until it
+            // next joins the child. Only live children can retain its socket.
+            (!matches!(info.state, b'Z' | b'X')).then_some((pid, info.parent))
+        })
         .collect())
 }
 
