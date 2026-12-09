@@ -9,8 +9,6 @@ NestedInstallerFiles:
 Commands:
   - pz
 Installers:
-  - Architecture: x64
-    InstallerUrl: https://github.com/couldbeharshith/port-zap/releases/download/v@VERSION@/port-zap-windows-x64.zip
-    InstallerSha256: '@ZIP_SHA256@'
+@INSTALLERS@
 ManifestType: installer
 ManifestVersion: 1.9.0
