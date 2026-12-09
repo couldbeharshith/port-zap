@@ -90,6 +90,7 @@ pub struct Info {
     pub created: u64,
     pub birth: Option<u64>,
     pub session: Option<u32>,
+    #[cfg(windows)]
     pub user: Option<sysinfo::Uid>,
     pub app: Option<&'static str>,
     pub kind: &'static str,
@@ -144,6 +145,7 @@ fn read_processes(pids: Option<&[Pid]>, safety: bool) -> BTreeMap<u32, Info> {
                     created: p.start_time(),
                     birth: births.get(&pid.as_u32()).copied().filter(|_| valid_command),
                     session: p.session_id().map(Pid::as_u32),
+                    #[cfg(windows)]
                     user: p.user_id().cloned(),
                     app,
                     kind,
@@ -404,7 +406,9 @@ mod tests {
         for address in ["127.0.0.1", "::1"] {
             let listener = match TcpListener::bind((address, 0)) {
                 Err(err)
-                    if address == "::1" && matches!(err.raw_os_error(), Some(10047 | 10049)) =>
+                    if address == "::1"
+                        && (platform::ipv6_unavailable(&err)
+                            || err.kind() == io::ErrorKind::AddrNotAvailable) =>
                 {
                     continue;
                 }

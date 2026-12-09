@@ -4,7 +4,6 @@ use socket2::{Domain, Socket, Type};
 use std::collections::HashSet;
 use std::io::{self, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use windows_sys::Win32::Networking::WinSock::{WSAEACCES, WSAEADDRINUSE, WSAEAFNOSUPPORT};
 
 pub(crate) fn bindable(port: u16, tcp: bool, udp: bool) -> io::Result<bool> {
     // Hold every successful bind until all requested families and protocols pass.
@@ -19,7 +18,7 @@ pub(crate) fn bindable(port: u16, tcp: bool, udp: bool) -> io::Result<bool> {
                 continue;
             }
             let socket = match Socket::new(Domain::for_address(address), kind, None) {
-                Err(err) if address.is_ipv6() && err.raw_os_error() == Some(WSAEAFNOSUPPORT) => {
+                Err(err) if address.is_ipv6() && crate::platform::ipv6_unavailable(&err) => {
                     break;
                 }
                 result => result?,
@@ -27,6 +26,7 @@ pub(crate) fn bindable(port: u16, tcp: bool, udp: bool) -> io::Result<bool> {
             if address.is_ipv6() {
                 socket.set_only_v6(true)?;
             }
+            #[cfg(windows)]
             crate::platform::set_exclusive(&socket)?;
             let probe = socket.bind(&address.into()).and_then(|()| {
                 if kind == Type::STREAM {
@@ -36,9 +36,10 @@ pub(crate) fn bindable(port: u16, tcp: bool, udp: bool) -> io::Result<bool> {
                 }
             });
             if let Err(error) = probe {
-                return match error.raw_os_error() {
-                    Some(WSAEACCES | WSAEADDRINUSE) => Ok(false),
-                    _ => Err(error),
+                return if crate::platform::bind_conflict(&error) {
+                    Ok(false)
+                } else {
+                    Err(error)
                 };
             }
             bound.push(socket);

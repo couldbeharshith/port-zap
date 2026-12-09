@@ -202,6 +202,22 @@ pub fn set_exclusive(socket: &socket2::Socket) -> io::Result<()> {
     Ok(())
 }
 
+pub fn ipv6_unavailable(error: &io::Error) -> bool {
+    use windows_sys::Win32::Networking::WinSock::WSAEAFNOSUPPORT;
+    error.raw_os_error() == Some(WSAEAFNOSUPPORT)
+}
+
+pub fn bind_conflict(error: &io::Error) -> bool {
+    use windows_sys::Win32::Networking::WinSock::{WSAEACCES, WSAEADDRINUSE};
+    matches!(error.raw_os_error(), Some(WSAEACCES | WSAEADDRINUSE))
+}
+
+pub fn started_micros(ticks: u64) -> Option<i64> {
+    i64::try_from(ticks / 10)
+        .ok()?
+        .checked_sub(11_644_473_600_000_000)
+}
+
 /// Short-lived commands need only a conventional interrupt exit status.
 pub fn exit_on_interrupt() -> io::Result<()> {
     use windows_sys::Win32::System::Console::{
