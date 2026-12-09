@@ -1,0 +1,88 @@
+name: macOS ARM64
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  macos-arm64:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26
+            require-cleanup: ''
+          - runner: xcode-27
+            require-cleanup: '1'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: 1.89.0
+      MACOSX_DEPLOYMENT_TARGET: '26.0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        id: python
+        with:
+          python-version: '3.13'
+          architecture: arm64
+      - name: Install Rust and test fixtures
+        run: |
+          test "$(uname -m)" = arm64
+          rustup toolchain install 1.89.0-aarch64-apple-darwin --profile minimal --component rustfmt --component clippy
+          python3 -m pip install -r tests/requirements.txt wheel
+      - name: Check Rust formatting and lint
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets --target aarch64-apple-darwin -- -D warnings
+      - name: Test native ARM64 CLI
+        env:
+          PZ_TEST_PYTHON: ${{ steps.python.outputs.python-path }}
+          PZ_TEST_REQUIRE_MACOS_CLEANUP: ${{ matrix.require-cleanup }}
+        run: |
+          if [[ -z "$PZ_TEST_REQUIRE_MACOS_CLEANUP" ]]; then unset PZ_TEST_REQUIRE_MACOS_CLEANUP; fi
+          cargo test --locked --target aarch64-apple-darwin
+          cargo package --locked
+      - name: Install cargo-about
+        if: matrix.runner == 'macos-26'
+        run: |
+          asset=cargo-about-0.9.3-aarch64-apple-darwin
+          archive="$RUNNER_TEMP/$asset.tar.gz"
+          curl --fail --location --output "$archive" "https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/$asset.tar.gz"
+          echo "45520df8680978a6e7c4023ace0e3f311c73efc208cd68e5a7f4ed4822fa0349  $archive" | shasum -a 256 -c
+          tar -xf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$asset" >> "$GITHUB_PATH"
+      - name: Stage macOS packages
+        if: matrix.runner == 'macos-26'
+        run: bash packaging/stage-macos-arm64.sh
+      - name: Smoke-test the archive, npm tarball and wheel
+        if: matrix.runner == 'macos-26'
+        run: |
+          dist="$(echo "$PWD"/target/distribution/*)"
+          smoke="$(mktemp -d)"
+          tar -xzf "$dist/port-zap-macos-arm64.tar.gz" -C "$smoke"
+          (cd "$smoke/port-zap-macos-arm64" && shasum -a 256 -c pz.sha256)
+          npm install --global --ignore-scripts --prefix "$smoke/npm" "$dist"/*.tgz
+          python3 -m venv "$smoke/venv"
+          "$smoke/venv/bin/python" -m pip install --no-index "$dist"/*.whl
+          cd "$smoke"
+          for pz in "$smoke/port-zap-macos-arm64/pz" "$smoke/npm/bin/pz" "$smoke/venv/bin/pz"; do
+            test "$(lipo -archs "$pz")" = arm64
+            "$pz" --help
+            "$pz" -tcp -l -json | python3 -c 'import json,sys; assert isinstance(json.load(sys.stdin),list)'
+            status=0
+            "$pz" 65536 || status=$?
+            test "$status" -eq 2
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: matrix.runner == 'macos-26'
+        with:
+          name: port-zap-macos-arm64-preview
+          path: |
+            target/distribution/*/port-zap-macos-arm64.tar.gz
+            target/distribution/*/couldbeharshith-port-zap-darwin-arm64-*.tgz
+            target/distribution/*/port_zap-*-py3-none-macosx_26_0_arm64.whl
+          if-no-files-found: error
