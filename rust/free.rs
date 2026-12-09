@@ -27,7 +27,7 @@ pub(crate) fn bindable(port: u16, tcp: bool, udp: bool) -> io::Result<bool> {
             if address.is_ipv6() {
                 socket.set_only_v6(true)?;
             }
-            crate::windows::set_exclusive(&socket)?;
+            crate::platform::set_exclusive(&socket)?;
             let probe = socket.bind(&address.into()).and_then(|()| {
                 if kind == Type::STREAM {
                     socket.listen(1)
@@ -60,7 +60,7 @@ pub fn run(options: &Options, mut output: impl Write) -> io::Result<()> {
     for port in start..=u16::MAX {
         // A snapshot pays off only after a run of failed exclusive probes.
         if port - start == 16 {
-            use crate::windows::{SocketTable, visit_sockets};
+            use crate::platform::{SocketTable, visit_sockets};
             for (wanted, table) in [(tcp, SocketTable::Tcp), (udp, SocketTable::Udp)] {
                 if wanted {
                     let _ = visit_sockets(table, |row| {

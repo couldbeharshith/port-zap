@@ -6,7 +6,8 @@ mod cleanup;
 mod display;
 mod free;
 mod inspect;
-mod windows;
+#[path = "windows.rs"]
+mod platform;
 
 use std::{
     io::{self, Write},
@@ -16,7 +17,7 @@ use std::{
 
 fn inspect_cli(options: &args::Options) -> std::io::Result<ExitCode> {
     if !options.watch {
-        windows::exit_on_interrupt()?;
+        platform::exit_on_interrupt()?;
         if options.free {
             free::run(options, io::stdout().lock())?;
         } else if options.kill {

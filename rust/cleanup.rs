@@ -2,7 +2,7 @@ use crate::{
     args::Options,
     display, free,
     inspect::{self, Endpoint, Info},
-    windows::{self, Pinned},
+    platform::{self, Pinned},
 };
 use port_zap::{projects, recognition};
 use std::{
@@ -87,7 +87,7 @@ struct Protection {
 impl Protection {
     fn with_caller(caller: Info) -> io::Result<Self> {
         let caller_pid = std::process::id();
-        let parents = windows::parents()?;
+        let parents = platform::parents()?;
         let mut ancestors = BTreeSet::new();
         let mut pid = caller_pid;
         while pid != 0 && ancestors.insert(pid) {
@@ -100,7 +100,7 @@ impl Protection {
             caller,
             ancestors,
             parents,
-            services: windows::services()?,
+            services: platform::services()?,
         })
     }
     fn children(&self, pid: u32) -> Vec<u32> {
@@ -408,7 +408,7 @@ pub fn run(opts: &Options) -> io::Result<ExitCode> {
         return Ok(ExitCode::from(failed as u8));
     }
     if !opts.force {
-        if !windows::interactive_input() {
+        if !platform::interactive_input() {
             return Err(io::Error::other(
                 "confirmation requires a terminal; use --dry-run or explicitly add -f",
             ));

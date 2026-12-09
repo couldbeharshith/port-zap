@@ -1,3 +1,5 @@
+#![cfg(windows)]
+
 use netstat2::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo, TcpState, get_sockets_info};
 use std::{
     fs, io,
