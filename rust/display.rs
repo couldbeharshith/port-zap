@@ -168,8 +168,14 @@ pub fn show(
                 "RemotePort".into(),
                 json!((e.proto == "TCP").then_some(e.remote_port)),
             );
-            fields.insert("Path".into(), json!(info.exe));
-            fields.insert("WorkingDirectory".into(), json!(info.cwd));
+            fields.insert(
+                "Path".into(),
+                json!(info.exe.as_deref().map(|path| path.to_string_lossy())),
+            );
+            fields.insert(
+                "WorkingDirectory".into(),
+                json!(info.cwd.as_deref().map(|path| path.to_string_lossy())),
+            );
             fields.insert("SessionId".into(), json!(info.session));
             fields.insert("ParentPID".into(), json!(info.parent));
             fields.insert("Created".into(), json!(created));

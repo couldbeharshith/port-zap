@@ -108,7 +108,9 @@ pub fn app(name: &str, cmd: &[String], cwd: Option<&Path>) -> Option<&'static st
     if !entry.is_file() || !entry.starts_with(&root) {
         return None;
     }
-    let path = entry.to_str()?.replace('\\', "/").to_lowercase();
+    let path = entry.to_str()?;
+    #[cfg(windows)]
+    let path = path.replace('\\', "/").to_lowercase();
     if node(name) {
         if path.ends_with("/node_modules/vite/bin/vite.js")
             && first.is_none_or(|s| matches!(s, "dev" | "serve" | "preview") || s.starts_with('-'))
