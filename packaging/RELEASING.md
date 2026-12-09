@@ -44,3 +44,15 @@ For Cargo, use `cargo install --path . --locked` from the checkout. Check the Wi
 
 3. Attach the exact `port-zap-windows-x64.zip` from the approved candidate to the matching GitHub Release tag, such as `v1.0.0`. The WinGet manifest uses that asset URL and the SHA-256 of the ZIP. Submit its three generated manifests to `microsoft/winget-pkgs` under `manifests/c/CouldBeHarshith/PortZap/<version>/`. Install by package ID after Microsoft accepts the submission.
 4. From authenticated maintainer environments, publish the crate with `cargo publish --locked`, publish the tarball with `npm publish <file.tgz> --access public`, and publish the wheel with `uv publish <file.whl>`. npm serves npm, pnpm, and Bun. PyPI serves pip and uv.
+
+## Apple Silicon macOS distribution
+
+Stage on native ARM64 macOS with Rust 1.89, cargo-about 0.9.3, Node.js with npm, and Python 3.11 or later with wheel installed.
+
+```sh
+bash packaging/stage-macos-arm64.sh
+```
+
+The bundle, npm tarball, and `macosx_26_0_arm64` wheel appear in `target/distribution/<version>`. The macOS ARM64 workflow stages and smoke-tests the packages and uploads them as `port-zap-macos-arm64-preview`.
+
+Attach the archive to the matching GitHub release. Publish the `@couldbeharshith/port-zap-darwin-arm64` tarball with `npm publish <file.tgz> --access public`. Publish the ARM64 wheel under the same `port-zap` PyPI version as the Windows wheel. Cargo uses one source release for both platforms. If the archive is signed or notarized for public distribution, regenerate the applicable checksums and test the final signed artifacts.

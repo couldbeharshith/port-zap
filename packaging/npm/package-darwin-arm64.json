@@ -1,0 +1,10 @@
+{
+  "name": "@couldbeharshith/port-zap-darwin-arm64",
+  "description": "Inspect ports and stop development servers on Apple Silicon macOS",
+  "license": "MIT",
+  "repository": "github:couldbeharshith/port-zap",
+  "os": ["darwin"],
+  "cpu": ["arm64"],
+  "bin": { "pz": "pz" },
+  "files": ["pz", "THIRD-PARTY-NOTICES.txt"]
+}

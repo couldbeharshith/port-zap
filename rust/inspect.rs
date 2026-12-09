@@ -1,5 +1,5 @@
 use crate::args::Options;
-use crate::windows::{self, SocketTable};
+use crate::platform::{self, SocketTable};
 use port_zap::recognition;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -17,6 +17,8 @@ pub struct Endpoint {
     pub local: String,
     pub remote: String,
     pub remote_port: u16,
+    #[cfg(target_os = "macos")]
+    pub socket: u64,
 }
 fn protocols(opts: &Options) -> (bool, bool) {
     (
@@ -33,7 +35,7 @@ fn matches_port(opts: &Options, port: u16) -> bool {
 pub fn endpoints(opts: &Options) -> io::Result<Vec<Endpoint>> {
     let (tcp, udp) = protocols(opts);
     let mut rows = Vec::new();
-    let mut collect = |r: windows::SocketRow| {
+    let mut collect = |r: platform::SocketRow| {
         if !matches_port(opts, r.port) {
             return;
         }
@@ -57,6 +59,8 @@ pub fn endpoints(opts: &Options) -> io::Result<Vec<Endpoint>> {
                 local: r.local.to_string(),
                 remote,
                 remote_port,
+                #[cfg(target_os = "macos")]
+                socket: r.socket,
             });
         }
     };
@@ -69,10 +73,10 @@ pub fn endpoints(opts: &Options) -> io::Result<Vec<Endpoint>> {
         } else {
             SocketTable::Tcp
         };
-        windows::visit_sockets(table, &mut collect)?;
+        platform::visit_sockets(table, &mut collect)?;
     }
     if udp {
-        windows::visit_sockets(SocketTable::Udp, collect)?;
+        platform::visit_sockets(SocketTable::Udp, collect)?;
     }
     rows.sort_unstable();
     rows.dedup();
@@ -90,6 +94,7 @@ pub struct Info {
     pub created: u64,
     pub birth: Option<u64>,
     pub session: Option<u32>,
+    #[cfg(windows)]
     pub user: Option<sysinfo::Uid>,
     pub app: Option<&'static str>,
     pub kind: &'static str,
@@ -98,7 +103,7 @@ fn read_processes(pids: Option<&[Pid]>, safety: bool) -> BTreeMap<u32, Info> {
     let births: BTreeMap<_, _> = if safety {
         pids.into_iter()
             .flatten()
-            .filter_map(|p| Some((p.as_u32(), crate::windows::birth(p.as_u32()).ok()?)))
+            .filter_map(|p| Some((p.as_u32(), crate::platform::birth(p.as_u32()).ok()?)))
             .collect()
     } else {
         BTreeMap::new()
@@ -144,6 +149,7 @@ fn read_processes(pids: Option<&[Pid]>, safety: bool) -> BTreeMap<u32, Info> {
                     created: p.start_time(),
                     birth: births.get(&pid.as_u32()).copied().filter(|_| valid_command),
                     session: p.session_id().map(Pid::as_u32),
+                    #[cfg(windows)]
                     user: p.user_id().cloned(),
                     app,
                     kind,
@@ -180,6 +186,7 @@ pub fn processes(pids: Option<&[Pid]>, safety: bool) -> BTreeMap<u32, Info> {
             }
             let launcher = infos.get(&parent)?;
             (launcher.app == Some("Uvicorn/FastAPI")
+                && launcher.cmd.iter().skip(1).any(|arg| arg == "--reload")
                 && info.cwd.is_some()
                 && info.cwd == launcher.cwd
                 && port_zap::projects::app_project(launcher.cwd.as_deref()?, &launcher.cmd).is_ok())
@@ -276,7 +283,7 @@ fn summary_processes(pids: &[Pid]) -> BTreeMap<u32, Info> {
         if pid.as_u32() == 0 {
             continue;
         }
-        let Some(stem) = crate::windows::image_stem(pid.as_u32()) else {
+        let Some(stem) = crate::platform::image_stem(pid.as_u32()) else {
             detailed.push(pid);
             continue;
         };
@@ -360,13 +367,13 @@ pub fn snapshot(opts: &Options) -> io::Result<Snapshot> {
         .into_iter()
         .collect();
     let mut infos = if opts.tree {
-        let mut wanted = tree_process_ids(&pids, &crate::windows::parents()?);
+        let mut wanted = tree_process_ids(&pids, &crate::platform::parents()?);
         if opts.kill {
             wanted.insert(Pid::from_u32(std::process::id()));
         }
         processes(Some(&wanted.into_iter().collect::<Vec<_>>()), opts.kill)
     } else if opts.kill {
-        let parents = crate::windows::parents()?;
+        let parents = crate::platform::parents()?;
         let mut wanted: BTreeSet<_> = pids.iter().copied().collect();
         for p in &pids {
             if let Some(parent) = parents.get(&p.as_u32()) {
@@ -388,7 +395,7 @@ pub fn snapshot(opts: &Options) -> io::Result<Snapshot> {
     if opts.detail && !opts.kill {
         for pid in pids {
             if let Some(info) = infos.get_mut(&pid.as_u32()) {
-                info.birth = crate::windows::birth(pid.as_u32()).ok();
+                info.birth = crate::platform::birth(pid.as_u32()).ok();
             }
         }
     }
@@ -404,7 +411,9 @@ mod tests {
         for address in ["127.0.0.1", "::1"] {
             let listener = match TcpListener::bind((address, 0)) {
                 Err(err)
-                    if address == "::1" && matches!(err.raw_os_error(), Some(10047 | 10049)) =>
+                    if address == "::1"
+                        && (platform::ipv6_unavailable(&err)
+                            || err.kind() == io::ErrorKind::AddrNotAvailable) =>
                 {
                     continue;
                 }
@@ -464,6 +473,8 @@ mod tests {
             local: "127.0.0.1".into(),
             remote: String::new(),
             remote_port: 0,
+            #[cfg(target_os = "macos")]
+            socket: 1,
         }
     }
     #[test]

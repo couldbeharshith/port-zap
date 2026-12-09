@@ -4,14 +4,15 @@ version = "1.0.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
-description = "Inspect Windows ports and stop development servers by project"
+description = "Inspect local TCP and UDP ports and stop development servers by project"
 repository = "https://github.com/couldbeharshith/port-zap"
 readme = "README.md"
-keywords = ["windows", "ports", "tcp", "udp", "cli"]
+keywords = ["ports", "tcp", "udp", "cli", "devtools"]
 categories = ["command-line-utilities", "development-tools"]
 include = [
     "/rust/",
     "/tests/windows_cli.rs",
+    "/tests/macos_cli.rs",
     "/tests/requirements.txt",
     "/Cargo.lock",
     "/README.md",
@@ -34,9 +35,16 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 socket2 = "0.6"
 sysinfo = { version = "=0.37.2", default-features = false, features = ["system"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_Security", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Services", "Win32_System_Threading"] }
 
 [dev-dependencies]
-netstat2 = "0.11"
 tempfile = "3"
+
+[target.'cfg(windows)'.dev-dependencies]
+netstat2 = "0.11"
 windows-sys = { version = "0.61", features = ["Win32_System_JobObjects"] }

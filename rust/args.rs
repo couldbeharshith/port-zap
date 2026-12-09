@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 pub const HELP: &str = "\
-Inspect Windows ports and stop verified endpoint owners.
+Inspect local ports and stop verified endpoint owners.
 
 Usage: pz [OPTIONS] [PORT ...]
 

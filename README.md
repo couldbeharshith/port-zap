@@ -1,6 +1,21 @@
 # Port Zap
 
-Port Zap is a Windows CLI for inspecting local TCP and UDP ports and stopping development servers by project. Run it from the checkout you want to clear before starting your next app.
+Port Zap is a Windows x64 and Apple Silicon macOS CLI for inspecting local TCP and UDP ports and stopping development servers by project. Run it from the checkout you want to clear before starting your next app.
+
+## Install on Apple Silicon macOS
+
+The macOS ARM64 workflow builds an archive, npm tarball, and Python wheel for macOS 26 or later. Use a native ARM64 terminal and download **port-zap-macos-arm64-preview** from a successful workflow run. [macOS ARM64 builds](https://github.com/couldbeharshith/port-zap/actions/workflows/macos-arm64.yml)
+
+```sh
+tar -xzf port-zap-macos-arm64.tar.gz
+cd port-zap-macos-arm64
+shasum -a 256 -c pz.sha256
+./pz --help
+```
+
+The tarball installs through `npm install -g ./couldbeharshith-port-zap-darwin-arm64-*.tgz`. Install the wheel through `python3 -m pip install ./port_zap-*-macosx_26_0_arm64.whl` or `uv tool install ./port_zap-*-macosx_26_0_arm64.whl`. For a source install, use Xcode Command Line Tools, Rust 1.89 or newer, and `cargo install --path . --locked --target aarch64-apple-darwin` from this checkout.
+
+macOS inspection shows sockets the current user can inspect. Cleanup and its dry run require Darwin audit-token signaling and permission to verify the target. The native CI matrix requires cleanup on macOS 27. On a release without that API, inspection, watch, and `-free` are available.
 
 ## Install on Windows x64
 
@@ -84,7 +99,7 @@ pz -dev -k           # Review the batch and confirm once
 pz -dev -k -f        # Same checks, skip the prompt
 ```
 
-Use `pz -dev -a -k` to review eligible servers across all projects in your Windows session. `--all` is the long spelling of `-a`. The preview includes process names, PIDs, ports and project paths. Stopping a process closes every connection it owns.
+Use `pz -dev -a -k` to review eligible servers across all projects in your Windows or macOS audit session. `--all` is the long spelling of `-a`. The preview includes process names, PIDs, ports and project paths. Stopping a process closes every connection it owns.
 
 **Project scope.** Port Zap finds the nearest project marker, such as `.git`, `package.json` or `pyproject.toml`, for both your current directory and the server’s working directory. From a Git root, cleanup includes packages such as `frontend` and `backend`. From a package with its own marker, cleanup stays in that package. Nested Git repositories have their own scope. Without a marker, the working directories must match exactly.
 
@@ -107,9 +122,9 @@ Filters combine with AND. Runtime selectors (`-node`, `-py`, `-uvicorn`) combine
 
 ## What cleanup verifies
 
-Port Zap checks account, Windows session, executable, process creation time, critical-process status and active service ownership. It protects the invoking shell and its ancestors, known system and desktop processes, and shared infrastructure such as Docker and common databases. An inaccessible identity is skipped. Run it as your usual development user.
+Port Zap checks account, session, executable, process creation time, system process status, and service ownership. Windows checks the active service list. macOS checks launchd's service list for the current context and protects processes directly parented by launchd. Port Zap also protects the invoking shell and its ancestors, known system and desktop processes, and shared infrastructure such as Docker and common databases. An inaccessible identity is skipped. Run it as your usual development user.
 
-After confirmation, Port Zap rechecks the selected endpoint and terminates through a handle held since the preview. In dev mode, a recognized Uvicorn `--reload` supervisor can share its socket with one directly verified worker. Both appear in the preview. An ambiguous worker blocks that cleanup.
+After confirmation, Port Zap rechecks the selected endpoint. Windows stops through a retained process handle. macOS uses a retained audit token that the kernel checks at signal delivery. In dev mode, a recognized Uvicorn `--reload` supervisor can share its socket with one directly verified worker. Both appear in the preview. An ambiguous worker blocks that cleanup.
 
 Termination is immediate. Port Zap checks the affected ports afterward and reports a port that stays busy or has been reclaimed. If a supervisor keeps restarting a server, stop it in its original terminal with Ctrl+C. For unrecognized servers, inspect the owner with `pz PORT -d` before choosing an explicit port cleanup.
 
@@ -130,6 +145,8 @@ cargo clippy --locked --all-targets -- -D warnings
 ```
 
 The Rust suite runs the compiled CLI against disposable listeners, including a real Uvicorn reload supervisor and worker. Install the fixture requirements with the interpreter selected by `py -3` before running Cargo tests. To use a different interpreter for the fixtures, set `PZ_TEST_PYTHON` to its executable path.
+
+On Apple Silicon, install the same fixture requirements with a native Python 3 interpreter, then run `cargo test --locked --target aarch64-apple-darwin`. Set `PZ_TEST_REQUIRE_MACOS_CLEANUP=1` to require the cleanup tests to exercise audit-token signaling.
 
 To stage the same files as the CI artifact locally, put cargo-about 0.9.3 on PATH and run `pwsh -NoProfile -File packaging/stage-windows-x64.ps1`. The files appear in `target/port-zap-windows-x64` after the executable passes its smoke tests.
 

@@ -1,7 +1,14 @@
 use std::{
     env, fs, io,
-    path::{Component, Path, PathBuf, Prefix},
+    path::{Path, PathBuf},
 };
+
+#[cfg(windows)]
+use std::path::{Component, Prefix};
+
+#[cfg(target_os = "macos")]
+#[path = "macos/path.rs"]
+mod macos;
 
 const MARKERS: &[&str] = &[
     ".git",
@@ -16,10 +23,19 @@ const MARKERS: &[&str] = &[
     "go.mod",
 ];
 
+fn absolute_local_candidate(path: &Path) -> bool {
+    if !path.is_absolute() {
+        return false;
+    }
+    #[cfg(windows)]
+    return matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)));
+    #[cfg(not(windows))]
+    return true;
+}
+
+#[cfg(windows)]
 pub fn local(path: &Path) -> io::Result<PathBuf> {
-    if !path.is_absolute()
-        || !matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
-    {
+    if !absolute_local_candidate(path) {
         return Err(io::Error::other("unverified or non-local path"));
     }
     let real = fs::canonicalize(path)?;
@@ -35,9 +51,28 @@ pub fn local(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
+#[cfg(not(windows))]
+pub fn local(path: &Path) -> io::Result<PathBuf> {
+    if !absolute_local_candidate(path) || path.to_str().is_none() {
+        return Err(io::Error::other("unverified project path"));
+    }
+    let real = fs::canonicalize(path)?;
+    if real.to_str().is_none() {
+        return Err(io::Error::other("ambiguous project path"));
+    }
+    #[cfg(target_os = "macos")]
+    macos::require_local_mount(&real)?;
+    Ok(real)
+}
+
+fn home() -> Option<PathBuf> {
+    let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    local(Path::new(&env::var_os(key)?)).ok()
+}
+
 pub fn project(path: &Path) -> io::Result<PathBuf> {
     let path = local(path)?;
-    let home = env::var_os("USERPROFILE").map(PathBuf::from);
+    let home = home();
     for folder in path.ancestors() {
         if folder.parent().is_none() || home.as_deref() == Some(folder) {
             break;
@@ -69,6 +104,7 @@ pub fn app_project(cwd: &Path, argv: &[String]) -> io::Result<PathBuf> {
     if root.parent().is_none() {
         return Err(io::Error::other("shared working directory"));
     }
+    #[cfg(windows)]
     for key in [
         "USERPROFILE",
         "SystemRoot",
@@ -85,6 +121,22 @@ pub fn app_project(cwd: &Path, argv: &[String]) -> io::Result<PathBuf> {
             }
         }
     }
+    #[cfg(not(windows))]
+    if home().as_ref() == Some(&root)
+        || [
+            "/System",
+            "/Library",
+            "/Applications",
+            "/usr",
+            "/bin",
+            "/sbin",
+            "/opt/homebrew",
+        ]
+        .iter()
+        .any(|dir| root.starts_with(dir))
+    {
+        return Err(io::Error::other("shared working directory"));
+    }
     let checkout = git_root(&root)?;
     for (index, arg) in argv.iter().enumerate().skip(1) {
         let (option, value) = arg
@@ -100,15 +152,15 @@ pub fn app_project(cwd: &Path, argv: &[String]) -> io::Result<PathBuf> {
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| io::Error::other("incomplete directory argument"))?
         } else {
-            if arg.starts_with('-') || (arg.contains(':') && arg.as_bytes().get(1) != Some(&b':')) {
+            if arg.starts_with('-')
+                || (cfg!(windows) && arg.contains(':') && arg.as_bytes().get(1) != Some(&b':'))
+            {
                 continue;
             }
             arg
         };
         let path = cwd.join(raw);
-        if !matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
-            || !path.is_absolute()
-        {
+        if !absolute_local_candidate(&path) {
             return Err(io::Error::other("unverified or non-local path"));
         }
         if !override_dir && !path.try_exists()? {

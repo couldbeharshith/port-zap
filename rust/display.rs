@@ -34,6 +34,7 @@ pub(crate) fn safe(text: &str) -> String {
     }
     output
 }
+#[cfg(windows)]
 fn command(args: &[String]) -> String {
     args.iter()
         .map(|arg| {
@@ -63,6 +64,24 @@ fn command(args: &[String]) -> String {
                 s.push('"');
             }
             s
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(target_os = "macos")]
+fn command(args: &[String]) -> String {
+    args.iter()
+        .map(|arg| {
+            if !arg.is_empty()
+                && arg
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"/._-:=+,@%".contains(&c))
+            {
+                arg.clone()
+            } else {
+                format!("'{}'", arg.replace('\'', "'\\''"))
+            }
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -134,10 +153,8 @@ pub fn show(
             let mut row = row.clone();
             let created = info
                 .birth
-                .and_then(|ticks| {
-                    let micros = i64::try_from(ticks / 10).ok()? - 11_644_473_600_000_000;
-                    DateTime::from_timestamp_micros(micros)
-                })
+                .and_then(crate::platform::started_micros)
+                .and_then(DateTime::from_timestamp_micros)
                 .or_else(|| {
                     (info.created != 0)
                         .then(|| DateTime::from_timestamp(info.created as i64, 0))
@@ -151,8 +168,14 @@ pub fn show(
                 "RemotePort".into(),
                 json!((e.proto == "TCP").then_some(e.remote_port)),
             );
-            fields.insert("Path".into(), json!(info.exe));
-            fields.insert("WorkingDirectory".into(), json!(info.cwd));
+            fields.insert(
+                "Path".into(),
+                json!(info.exe.as_deref().map(|path| path.to_string_lossy())),
+            );
+            fields.insert(
+                "WorkingDirectory".into(),
+                json!(info.cwd.as_deref().map(|path| path.to_string_lossy())),
+            );
             fields.insert("SessionId".into(), json!(info.session));
             fields.insert("ParentPID".into(), json!(info.parent));
             fields.insert("Created".into(), json!(created));

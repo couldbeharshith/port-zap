@@ -2,7 +2,7 @@ use crate::{
     args::Options,
     display, free,
     inspect::{self, Endpoint, Info},
-    windows::{self, Pinned},
+    platform::{self, Pinned},
 };
 use port_zap::{projects, recognition};
 use std::{
@@ -15,6 +15,7 @@ use std::{
 };
 use sysinfo::Pid;
 
+#[cfg(windows)]
 const PROTECTED: &[&str] = &[
     "audiodg",
     "bash",
@@ -79,15 +80,16 @@ const PROTECTED: &[&str] = &[
 ];
 
 struct Protection {
+    #[cfg(windows)]
     caller: Info,
     ancestors: BTreeSet<u32>,
     services: BTreeSet<u32>,
     parents: BTreeMap<u32, u32>,
 }
 impl Protection {
-    fn with_caller(caller: Info) -> io::Result<Self> {
+    fn with_caller(_caller: Info) -> io::Result<Self> {
         let caller_pid = std::process::id();
-        let parents = windows::parents()?;
+        let parents = platform::parents()?;
         let mut ancestors = BTreeSet::new();
         let mut pid = caller_pid;
         while pid != 0 && ancestors.insert(pid) {
@@ -97,10 +99,11 @@ impl Protection {
             pid = *parent;
         }
         Ok(Self {
-            caller,
+            #[cfg(windows)]
+            caller: _caller,
             ancestors,
             parents,
-            services: windows::services()?,
+            services: platform::services()?,
         })
     }
     fn children(&self, pid: u32) -> Vec<u32> {
@@ -120,6 +123,7 @@ fn eligible(
     if pid <= 4 || ctx.ancestors.contains(&pid) || ctx.services.contains(&pid) {
         return Err(io::Error::other("system, service, or calling process"));
     }
+    #[cfg(windows)]
     if i.session.unwrap_or(0) == 0
         || i.session != ctx.caller.session
         || i.user.is_none()
@@ -127,6 +131,8 @@ fn eligible(
     {
         return Err(io::Error::other("another account or Windows session"));
     }
+    #[cfg(target_os = "macos")]
+    platform::verify_account(pid)?;
     let (Some(exe), Some(cwd), Some(_birth)) = (&i.exe, &i.cwd, i.birth) else {
         return Err(io::Error::other("incomplete identity"));
     };
@@ -134,11 +140,12 @@ fn eligible(
         return Err(io::Error::other("incomplete identity"));
     }
     let exe = projects::local(exe)?;
+    #[cfg(windows)]
     let system = projects::local(Path::new(
         &env::var_os("SystemRoot").ok_or_else(|| io::Error::other("missing system directory"))?,
     ))?;
-    if PROTECTED.binary_search(&i.stem.as_str()).is_ok()
-        || recognition::shared(&i.stem).is_some()
+    #[cfg(windows)]
+    let protected = PROTECTED.binary_search(&i.stem.as_str()).is_ok()
         || exe.starts_with(system)
         || exe.components().any(|p| {
             matches!(
@@ -152,8 +159,10 @@ fn eligible(
                     | ".vscode"
                     | ".cursor"
             )
-        })
-    {
+        });
+    #[cfg(target_os = "macos")]
+    let protected = platform::protected_image(&exe, &i.stem);
+    if protected || recognition::shared(&i.stem).is_some() {
         return Err(io::Error::other(
             "protected system, desktop, or shared-service process",
         ));
@@ -195,6 +204,31 @@ struct Target {
     root: PathBuf,
     rows: Vec<Endpoint>,
 }
+
+fn reload_children(
+    ctx: &Protection,
+    owner: u32,
+    _info: &Info,
+    _infos: &BTreeMap<u32, Info>,
+) -> Vec<u32> {
+    let children = ctx.children(owner);
+    #[cfg(target_os = "macos")]
+    let children = children
+        .into_iter()
+        .filter(|pid| {
+            !_infos.get(pid).is_some_and(|child| {
+                child.parent == Some(owner)
+                    && child.cwd == _info.cwd
+                    && child.exe == _info.exe
+                    && child.birth > _info.birth
+                    && recognition::python(&child.stem)
+                    && recognition::resource_tracker(&child.cmd)
+            })
+        })
+        .collect();
+    children
+}
+
 fn metadata(parent: u32, child: Option<u32>) -> BTreeMap<u32, Info> {
     let pids = std::iter::once(parent)
         .chain(child)
@@ -211,6 +245,27 @@ fn same_identity(preview: &Info, now: Option<&Info>) -> io::Result<()> {
 fn owns(rows: &[Endpoint], current: &[Endpoint]) -> io::Result<()> {
     if !rows.iter().any(|e| current.contains(e)) {
         return Err(io::Error::other("no longer owns a selected endpoint"));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn shares_listener(row: &Endpoint, pid: u32, current: &[Endpoint]) -> bool {
+    row.socket != 0 && row.state == "Listen" && current.contains(&Endpoint { pid, ..row.clone() })
+}
+
+fn recheck_sockets(opts: &Options, rows: &[Endpoint], _worker: Option<&Owner>) -> io::Result<()> {
+    let current = inspect::endpoints(opts)?;
+    owns(rows, &current)?;
+    #[cfg(target_os = "macos")]
+    if let Some(worker) = _worker
+        && !rows
+            .iter()
+            .any(|row| current.contains(row) && shares_listener(row, worker.pid, &current))
+    {
+        return Err(io::Error::other(
+            "reload worker no longer shares the selected listener",
+        ));
     }
     Ok(())
 }
@@ -234,7 +289,7 @@ fn plan(
         && info.app == Some("Uvicorn/FastAPI")
         && info.cmd.iter().skip(1).any(|s| s == "--reload");
     let child = if reload {
-        let children = ctx.children(pid);
+        let children = reload_children(ctx, pid, info, infos);
         let &[child] = children.as_slice() else {
             return Err(io::Error::other("ambiguous reload worker"));
         };
@@ -266,7 +321,7 @@ fn plan(
     } else {
         None
     };
-    owns(&rows, &inspect::endpoints(opts)?)?;
+    recheck_sockets(opts, &rows, worker.as_ref())?;
     Ok(Some(Target {
         owner: Owner {
             pid,
@@ -287,15 +342,26 @@ fn recheck(
     let owner = &target.owner;
     let worker = target.worker.as_ref().filter(|_| with_worker);
     let caller_pid = std::process::id();
-    let pids: Vec<_> = [
+    let pids = [
         Some(owner.pid),
         worker.map(|w| w.pid).or(owner.info.parent),
         Some(caller_pid),
     ]
     .into_iter()
     .flatten()
-    .map(Pid::from_u32)
-    .collect();
+    .map(Pid::from_u32);
+    #[cfg(target_os = "macos")]
+    let pids = pids.chain(
+        target
+            .worker
+            .as_ref()
+            .map(|_| platform::parents())
+            .transpose()?
+            .into_iter()
+            .flatten()
+            .filter_map(|(pid, parent)| (parent == owner.pid).then_some(Pid::from_u32(pid))),
+    );
+    let pids: Vec<_> = pids.collect::<BTreeSet<_>>().into_iter().collect();
     let mut infos = inspect::processes(Some(&pids), true);
     let caller = infos
         .remove(&caller_pid)
@@ -309,14 +375,42 @@ fn recheck(
         }
     }
     if target.worker.is_some()
-        && ctx.children(owner.pid) != worker.iter().map(|p| p.pid).collect::<Vec<_>>()
+        && reload_children(&ctx, owner.pid, &owner.info, &infos)
+            != worker.iter().map(|p| p.pid).collect::<Vec<_>>()
     {
         return Err(io::Error::other("reload worker changed"));
     }
-    owns(&target.rows, &inspect::endpoints(opts)?)
+    recheck_sockets(opts, &target.rows, worker)
+}
+
+#[cfg(target_os = "macos")]
+fn group_reload_owners(owners: &mut BTreeMap<u32, Vec<Endpoint>>, infos: &BTreeMap<u32, Info>) {
+    let duplicates: Vec<_> = owners
+        .iter()
+        .filter_map(|(&pid, rows)| {
+            let info = infos.get(&pid)?;
+            let parent = info.parent?;
+            let parent_rows = owners.get(&parent)?;
+            if info.app == Some("Uvicorn/FastAPI")
+                && recognition::worker(&info.cmd, parent)
+                && rows
+                    .iter()
+                    .all(|row| shares_listener(row, parent, parent_rows))
+            {
+                Some(pid)
+            } else {
+                None
+            }
+        })
+        .collect();
+    for pid in duplicates {
+        owners.remove(&pid);
+    }
 }
 
 pub fn run(opts: &Options) -> io::Result<ExitCode> {
+    #[cfg(target_os = "macos")]
+    platform::ensure_cleanup_supported()?;
     let scope = (opts.dev && !opts.all)
         .then(|| projects::project(&env::current_dir()?))
         .transpose()?;
@@ -326,7 +420,13 @@ pub fn run(opts: &Options) -> io::Result<ExitCode> {
             out,
             "Dev cleanup scope: {}",
             scope.as_ref().map_or_else(
-                || "all projects in your Windows session".into(),
+                || {
+                    if cfg!(windows) {
+                        "all projects in your Windows session".into()
+                    } else {
+                        "all projects in your macOS audit session".into()
+                    }
+                },
                 |p| display::safe(&p.display().to_string())
             )
         )?;
@@ -344,6 +444,10 @@ pub fn run(opts: &Options) -> io::Result<ExitCode> {
     for e in rows {
         owners.entry(e.pid).or_default().push(e);
     }
+    #[cfg(target_os = "macos")]
+    if opts.dev {
+        group_reload_owners(&mut owners, &infos);
+    }
     let mut failed = false;
     let mut targets = Vec::new();
     let caller = infos
@@ -351,6 +455,22 @@ pub fn run(opts: &Options) -> io::Result<ExitCode> {
         .ok_or_else(|| io::Error::other("missing caller identity"))?;
     let ctx = Protection::with_caller(caller.clone())?;
     for (pid, rows) in owners {
+        #[cfg(target_os = "macos")]
+        if opts.dev
+            && infos.get(&pid).is_some_and(|info| {
+                info.app == Some("Uvicorn/FastAPI")
+                    && info
+                        .parent
+                        .is_some_and(|parent| recognition::worker(&info.cmd, parent))
+            })
+        {
+            writeln!(
+                out,
+                "Skipped PID {pid}: reload worker requires its verified supervisor"
+            )?;
+            failed = true;
+            continue;
+        }
         if opts.dev && infos.get(&pid).and_then(|i| i.app).is_none() && opts.ports.is_empty() {
             continue;
         }
@@ -408,7 +528,7 @@ pub fn run(opts: &Options) -> io::Result<ExitCode> {
         return Ok(ExitCode::from(failed as u8));
     }
     if !opts.force {
-        if !windows::interactive_input() {
+        if !platform::interactive_input() {
             return Err(io::Error::other(
                 "confirmation requires a terminal; use --dry-run or explicitly add -f",
             ));
@@ -460,7 +580,7 @@ pub fn run(opts: &Options) -> io::Result<ExitCode> {
                 .collect();
             if !pids.is_empty() {
                 failed = true;
-                writeln!(out, "{port}/{proto}: Windows still reports PID(s) {pids:?}")?;
+                writeln!(out, "{port}/{proto}: still owned by PID(s) {pids:?}")?;
             } else if free::bindable(port, proto == "TCP", proto == "UDP")? {
                 writeln!(out, "{port}/{proto}: available")?;
             } else {
@@ -474,6 +594,7 @@ pub fn run(opts: &Options) -> io::Result<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     #[test]
     fn force_preserves_identity_and_system_protections() {
         let opts = Options {
@@ -556,6 +677,8 @@ mod tests {
             local: "127.0.0.1".into(),
             remote: String::new(),
             remote_port: 0,
+            #[cfg(target_os = "macos")]
+            socket: 1,
         };
         assert!(
             owns(
