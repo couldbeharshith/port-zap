@@ -248,6 +248,27 @@ fn owns(rows: &[Endpoint], current: &[Endpoint]) -> io::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(target_os = "macos")]
+fn shares_listener(row: &Endpoint, pid: u32, current: &[Endpoint]) -> bool {
+    row.socket != 0 && row.state == "Listen" && current.contains(&Endpoint { pid, ..row.clone() })
+}
+
+fn recheck_sockets(opts: &Options, rows: &[Endpoint], _worker: Option<&Owner>) -> io::Result<()> {
+    let current = inspect::endpoints(opts)?;
+    owns(rows, &current)?;
+    #[cfg(target_os = "macos")]
+    if let Some(worker) = _worker
+        && !rows
+            .iter()
+            .any(|row| current.contains(row) && shares_listener(row, worker.pid, &current))
+    {
+        return Err(io::Error::other(
+            "reload worker no longer shares the selected listener",
+        ));
+    }
+    Ok(())
+}
 fn plan(
     opts: &Options,
     pid: u32,
@@ -300,7 +321,7 @@ fn plan(
     } else {
         None
     };
-    owns(&rows, &inspect::endpoints(opts)?)?;
+    recheck_sockets(opts, &rows, worker.as_ref())?;
     Ok(Some(Target {
         owner: Owner {
             pid,
@@ -359,7 +380,7 @@ fn recheck(
     {
         return Err(io::Error::other("reload worker changed"));
     }
-    owns(&target.rows, &inspect::endpoints(opts)?)
+    recheck_sockets(opts, &target.rows, worker)
 }
 
 #[cfg(target_os = "macos")]
@@ -372,13 +393,9 @@ fn group_reload_owners(owners: &mut BTreeMap<u32, Vec<Endpoint>>, infos: &BTreeM
             let parent_rows = owners.get(&parent)?;
             if info.app == Some("Uvicorn/FastAPI")
                 && recognition::worker(&info.cmd, parent)
-                && rows.iter().all(|row| {
-                    row.socket != 0
-                        && parent_rows.contains(&Endpoint {
-                            pid: parent,
-                            ..row.clone()
-                        })
-                })
+                && rows
+                    .iter()
+                    .all(|row| shares_listener(row, parent, parent_rows))
             {
                 Some(pid)
             } else {
