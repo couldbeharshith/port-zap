@@ -78,7 +78,8 @@ jobs:
         if: matrix.arch == 'x64'
         run: |
           install_root="$RUNNER_TEMP/port-zap-about"
-          cargo +stable install cargo-about --version 0.9.3 --locked --root "$install_root"
+          cargo +stable install cargo-about --version 0.9.3 --locked --features cli --root "$install_root"
+          test -x "$install_root/bin/cargo-about"
           echo "$install_root/bin" >> "$GITHUB_PATH"
       - name: Stage macOS packages
         if: matrix.package
