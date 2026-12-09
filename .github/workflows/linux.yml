@@ -1,0 +1,72 @@
+name: Linux x64 and ARM64
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            machine: x86_64
+            runner: ubuntu-24.04
+            about-sha: 3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4
+          - arch: arm64
+            machine: aarch64
+            runner: ubuntu-24.04-arm
+            about-sha: eb4d9ff6ebd2518152a8308729431a04b3836e71d2bd5ead7aea69f91a71162e
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: 1.89.0
+      PZ_ARCH: ${{ matrix.arch }}
+      PZ_MACHINE: ${{ matrix.machine }}
+      PZ_ABOUT_SHA: ${{ matrix.about-sha }}
+      PZ_TEST_REQUIRE_LINUX_CLEANUP: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.arch }}
+      - name: Install Rust and fixtures
+        run: |
+          test "$(uname -m)" = "$PZ_MACHINE"
+          rustup toolchain install 1.89.0 --profile minimal --component rustfmt --component clippy
+          rustup target add "$PZ_MACHINE-unknown-linux-musl"
+          python3 -m pip install -r tests/requirements.txt
+      - name: Test and verify the source package
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo package --locked
+      - name: Build and stage a static Linux executable
+        run: |
+          target="$PZ_MACHINE-unknown-linux-musl"
+          cargo build --release --locked --target "$target"
+          stage="$PWD/target/port-zap-linux-$PZ_ARCH"
+          install -Dm755 "target/$target/release/pz" "$stage/pz"
+          file "$stage/pz" | grep -E '(statically linked|static-pie linked)'
+          asset="cargo-about-0.9.3-$target"
+          archive="$RUNNER_TEMP/$asset.tar.gz"
+          curl --fail --location --output "$archive" "https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/$asset.tar.gz"
+          echo "$PZ_ABOUT_SHA  $archive" | sha256sum -c
+          tar -xf "$archive" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/$asset/cargo-about" generate --locked --fail --config packaging/about-linux.toml \
+            --output-file "$stage/THIRD-PARTY-NOTICES.txt" packaging/notices.hbs
+          cp LICENSE QUICKSTART.md "$stage/"
+          (cd "$stage" && sha256sum pz > pz.sha256)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: port-zap-linux-${{ matrix.arch }}
+          path: target/port-zap-linux-${{ matrix.arch }}/
+          if-no-files-found: error

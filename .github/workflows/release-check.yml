@@ -1,0 +1,118 @@
+name: Cross-platform release checks
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    uses: ./.github/workflows/windows-x64.yml
+  macos:
+    uses: ./.github/workflows/macos-arm64.yml
+  linux:
+    uses: ./.github/workflows/linux.yml
+  npm-package:
+    needs: [windows, macos, linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: 'port-zap-{windows,macos,linux}-{x64,arm64}'
+          path: native-artifacts
+      - name: Assemble the npm tarball
+        run: |
+          node packaging/npm/stage.cjs native-artifacts target/universal-npm
+          npm pack ./target/universal-npm/npm --ignore-scripts --pack-destination ./target/universal-npm
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: port-zap-npm-package
+          path: target/universal-npm/*.tgz
+          if-no-files-found: error
+  npm-install:
+    name: Install universal npm package (${{ matrix.runner }})
+    needs: npm-package
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            arch: x64
+          - runner: windows-11-arm
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+          - runner: macos-26
+            arch: arm64
+          - runner: ubuntu-24.04
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          architecture: ${{ matrix.arch }}
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: port-zap-npm-package
+          path: universal-npm
+      - name: Verify npm install on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          . ./packaging/windows-targets.ps1
+          $arch = '${{ matrix.arch }}'
+          if ((node -p process.arch) -ne $arch) { throw 'Wrong Node architecture' }
+          $tarball = (Get-ChildItem universal-npm -Filter *.tgz).FullName
+          $prefix = Join-Path $env:RUNNER_TEMP 'npm-prefix'
+          npm install --global --ignore-scripts --prefix $prefix $tarball
+          $project = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'npm-project')
+          Set-Content (Join-Path $project.FullName 'pyproject.toml') ''
+          Push-Location $project.FullName
+          try {
+            Test-WindowsCli (Join-Path $prefix 'pz.cmd')
+          } finally {
+            Pop-Location
+          }
+          exit 0
+      - name: Verify npm install on macOS and Linux
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          test "$(node -p process.arch)" = '${{ matrix.arch }}'
+          dir="$(mktemp -d)"
+          npm install --global --ignore-scripts --prefix "$dir/npm" ./universal-npm/*.tgz
+          mkdir "$dir/project"
+          cd "$dir/project"
+          touch pyproject.toml
+          pz="$dir/npm/bin/pz"
+          "$pz" --help | grep 'Usage: pz'
+          "$pz" -tcp -l -json | node -e 'if (!Array.isArray(JSON.parse(require("node:fs").readFileSync(0)))) process.exit(1)'
+          status=0
+          "$pz" 65536 || status=$?
+          test "$status" -eq 2
+          status=0
+          "$pz" -dev --dry-run -p pz-smoke-test-no-such-process > preview.txt 2> error.txt || status=$?
+          if [[ "$status" = 0 ]]; then
+            grep -Fx "Dev cleanup scope: $(pwd -P)" preview.txt
+          else
+            test "$(uname -s)" = Darwin
+            grep -F 'requires Darwin audit-token signaling' error.txt
+          fi

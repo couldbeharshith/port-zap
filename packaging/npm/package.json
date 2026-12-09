@@ -1,10 +1,11 @@
 {
   "name": "@couldbeharshith/port-zap",
-  "description": "Inspect Windows ports and stop development servers by project",
+  "description": "Inspect local TCP and UDP ports and stop verified development servers",
   "license": "MIT",
   "repository": "github:couldbeharshith/port-zap",
-  "os": ["win32"],
-  "cpu": ["x64"],
-  "bin": { "pz": "pz.exe" },
-  "files": ["pz.exe", "THIRD-PARTY-NOTICES.txt"]
+  "os": ["win32", "darwin", "linux"],
+  "cpu": ["x64", "arm64"],
+  "engines": { "node": ">=22.15" },
+  "bin": { "pz": "bin/pz.cjs" },
+  "files": ["bin/", "native/"]
 }

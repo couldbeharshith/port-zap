@@ -47,9 +47,10 @@ try {
 
     $npm = New-Item -ItemType Directory -Force -Path (Join-Path $output.FullName "npm-$Architecture")
 
-    $package = Get-Content -Raw packaging/npm/package.json | ConvertFrom-Json
+    $package = Get-Content -Raw packaging/npm/package-windows.json | ConvertFrom-Json
     if ($Architecture -eq 'arm64') {
         $package.name = '@couldbeharshith/port-zap-win32-arm64'
+        $package.description = 'Windows ARM64 preview of Port Zap'
         $package.cpu = @('arm64')
     }
     $package | Add-Member -NotePropertyName version -NotePropertyValue $version

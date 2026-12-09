@@ -1,0 +1,10 @@
+{
+  "name": "@couldbeharshith/port-zap-win32-x64",
+  "description": "Windows x64 preview of Port Zap",
+  "license": "MIT",
+  "repository": "github:couldbeharshith/port-zap",
+  "os": ["win32"],
+  "cpu": ["x64"],
+  "bin": { "pz": "pz.exe" },
+  "files": ["pz.exe", "THIRD-PARTY-NOTICES.txt"]
+}

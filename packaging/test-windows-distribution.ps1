@@ -10,7 +10,7 @@ try {
     $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
     $version = ($metadata.packages | Where-Object name -eq 'port-zap').version
     $dist = (Get-Item -LiteralPath "target/distribution/$version").FullName
-    $npmName = 'port-zap'
+    $npmName = 'port-zap-win32-x64'
     if ($Architecture -eq 'arm64') { $npmName = 'port-zap-win32-arm64' }
 
     $root = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid()))
