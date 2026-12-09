@@ -1,4 +1,4 @@
-name: Windows x64
+name: Windows x64 and ARM64
 
 on: [push, pull_request]
 
@@ -6,11 +6,32 @@ permissions:
   contents: read
 
 jobs:
-  windows-x64:
-    runs-on: windows-2022
-    timeout-minutes: 15
+  windows:
+    name: Windows ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2022
+            target: x86_64-pc-windows-msvc
+            wheel: win_amd64
+            winget: winget
+            preview: port-zap-distribution-preview
+            about-sha: 9e2942533ef1c592c4a70bdb384cae1550a3f5fc9ae40379b6662e3d2f16fe02
+          - arch: arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            wheel: win_arm64
+            winget: winget-arm64
+            preview: port-zap-windows-arm64-distribution-preview
+            about-sha: f05a79c38eeffa45098091f6325682ef0801a1078b4e706e024585fa2bfb641b
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
     env:
       RUSTUP_TOOLCHAIN: 1.89.0
+      PZ_WINDOWS_ARCH: ${{ matrix.arch }}
+      PZ_WINDOWS_TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -19,46 +40,69 @@ jobs:
         id: python
         with:
           python-version: '3.13'
-          architecture: x64
+          architecture: ${{ matrix.arch }}
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          architecture: ${{ matrix.arch }}
+          package-manager-cache: false
       - name: Install Rust test fixtures and wheel tooling
         run: python -m pip install -r tests/requirements.txt wheel
       - name: Install Rust toolchain
-        run: rustup toolchain install 1.89.0-x86_64-pc-windows-msvc --profile minimal --component rustfmt --component clippy
+        run: rustup toolchain install "1.89.0-$env:PZ_WINDOWS_TARGET" --profile minimal --component rustfmt --component clippy
       - name: Check Rust formatting
         run: cargo fmt --check
       - name: Test Rust CLI
         env:
           PZ_TEST_PYTHON: ${{ steps.python.outputs.python-path }}
-        run: cargo test --locked --target x86_64-pc-windows-msvc
+        run: cargo test --locked --target $env:PZ_WINDOWS_TARGET
       - name: Lint Rust
-        run: cargo clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings
-      - name: Install cargo-about
+        run: cargo clippy --locked --all-targets --target $env:PZ_WINDOWS_TARGET -- -D warnings
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        if: matrix.arch == 'arm64'
+        id: emulated-python
+        with:
+          python-version: '3.13'
+          architecture: x64
+          update-environment: false
+      - name: Test native pz against x64 development servers
+        if: matrix.arch == 'arm64'
+        env:
+          PZ_TEST_PYTHON: ${{ steps.emulated-python.outputs.python-path }}
         run: |
-          $asset = 'cargo-about-0.9.3-x86_64-pc-windows-msvc'
+          & $env:PZ_TEST_PYTHON -m pip install -r tests/requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --target $env:PZ_WINDOWS_TARGET --test windows_cli
+      - name: Install cargo-about
+        env:
+          PZ_ABOUT_SHA: ${{ matrix.about-sha }}
+        run: |
+          $asset = "cargo-about-0.9.3-$env:PZ_WINDOWS_TARGET"
           $archive = Join-Path $env:RUNNER_TEMP "$asset.tar.gz"
           Invoke-WebRequest "https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/$asset.tar.gz" -OutFile $archive
-          $expected = '9e2942533ef1c592c4a70bdb384cae1550a3f5fc9ae40379b6662e3d2f16fe02'
-          if ((Get-FileHash -LiteralPath $archive).Hash -ne $expected) {
+          if ((Get-FileHash -LiteralPath $archive).Hash -ne $env:PZ_ABOUT_SHA) {
               throw 'cargo-about archive checksum mismatch'
           }
           tar -xf $archive -C $env:RUNNER_TEMP
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Join-Path $env:RUNNER_TEMP $asset | Out-File -FilePath $env:GITHUB_PATH -Append
       - name: Stage and smoke-test Windows bundle
-        run: pwsh -NoProfile -File packaging/stage-windows-x64.ps1
+        run: pwsh -NoProfile -File packaging/stage-windows.ps1 -Architecture $env:PZ_WINDOWS_ARCH
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: port-zap-windows-x64
-          path: target/port-zap-windows-x64/
+          name: port-zap-windows-${{ matrix.arch }}
+          path: target/port-zap-windows-${{ matrix.arch }}/
           if-no-files-found: error
       - name: Build distribution packages
-        run: pwsh -NoProfile -File packaging/stage-distributions.ps1
+        run: pwsh -NoProfile -File packaging/stage-distributions.ps1 -Architecture $env:PZ_WINDOWS_ARCH
+      - name: Verify installed Windows packages
+        run: pwsh -NoProfile -File packaging/test-windows-distribution.ps1 -Architecture $env:PZ_WINDOWS_ARCH
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: port-zap-distribution-preview
+          name: ${{ matrix.preview }}
           path: |
-            target/distribution/*/port-zap-windows-x64.zip
+            target/distribution/*/port-zap-windows-${{ matrix.arch }}.zip
             target/distribution/*/couldbeharshith-port-zap-*.tgz
-            target/distribution/*/port_zap-*-py3-none-win_amd64.whl
-            target/distribution/*/winget/*.yaml
+            target/distribution/*/port_zap-*-py3-none-${{ matrix.wheel }}.whl
+            target/distribution/*/${{ matrix.winget }}/*.yaml
           if-no-files-found: error
