@@ -1,8 +1,9 @@
 #[cfg(not(any(
     all(windows, target_arch = "x86_64"),
+    all(windows, target_arch = "aarch64", target_env = "msvc"),
     all(target_os = "macos", target_arch = "aarch64")
 )))]
-compile_error!("Port Zap supports Windows x64 and macOS ARM64.");
+compile_error!("Port Zap supports Windows x64, Windows ARM64 (MSVC), and macOS ARM64.");
 
 mod args;
 mod cleanup;

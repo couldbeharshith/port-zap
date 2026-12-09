@@ -1,27 +1,57 @@
-# Run with PowerShell 7, npm, and Python with wheel after stage-windows-x64.ps1.
+# Run with PowerShell 7, npm, and Python with wheel after stage-windows.ps1.
+param(
+    [ValidateSet('x64', 'arm64')] [string] $Architecture = 'x64',
+    [switch] $IncludeBothArchitectures
+)
+
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+. (Join-Path $PSScriptRoot 'windows-targets.ps1')
+$settings = Get-WindowsTarget $Architecture
 
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
     $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
     $version = ($metadata.packages | Where-Object name -eq 'port-zap').version
-    $bundle = Get-Item -LiteralPath 'target/port-zap-windows-x64'
+    $bundle = Get-Item -LiteralPath "target/$($settings.Bundle)"
+    $exe = Join-Path $bundle.FullName 'pz.exe'
+    Assert-WindowsMachine $exe $Architecture
     $output = New-Item -ItemType Directory -Force -Path "target/distribution/$version"
 
-    $zip = Join-Path $output.FullName 'port-zap-windows-x64.zip'
-    Compress-Archive -Path (Join-Path $bundle.FullName '*') -DestinationPath $zip -Force
-    $zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-    $winget = New-Item -ItemType Directory -Force -Path (Join-Path $output.FullName 'winget')
+    $architectures = @($Architecture)
+    $manifestDirectory = $settings.WingetDirectory
+    if ($IncludeBothArchitectures) {
+        $architectures = @('x64', 'arm64')
+        $manifestDirectory = 'winget'
+    }
+    $installers = foreach ($arch in $architectures) {
+        $installerTarget = Get-WindowsTarget $arch
+        $zipName = "$($installerTarget.Bundle).zip"
+        $zip = Join-Path $output.FullName $zipName
+        if ($arch -eq $Architecture) {
+            Compress-Archive -Path (Join-Path $bundle.FullName '*') -DestinationPath $zip -Force
+        }
+        $zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+        @"
+  - Architecture: $arch
+    InstallerUrl: https://github.com/couldbeharshith/port-zap/releases/download/v$version/$zipName
+    InstallerSha256: '$zipHash'
+"@
+    }
+    $winget = New-Item -ItemType Directory -Force -Path (Join-Path $output.FullName $manifestDirectory)
     foreach ($template in Get-ChildItem packaging/winget -Filter '*.yaml') {
         $content = (Get-Content -LiteralPath $template.FullName -Raw).Replace('@VERSION@', $version)
-        $content.Replace('@ZIP_SHA256@', $zipHash) |
+        $content.Replace('@INSTALLERS@', ($installers -join "`n")) |
             Set-Content -LiteralPath (Join-Path $winget.FullName $template.Name) -NoNewline
     }
 
-    $npm = New-Item -ItemType Directory -Force -Path (Join-Path $output.FullName 'npm')
+    $npm = New-Item -ItemType Directory -Force -Path (Join-Path $output.FullName "npm-$Architecture")
 
     $package = Get-Content -Raw packaging/npm/package.json | ConvertFrom-Json
+    if ($Architecture -eq 'arm64') {
+        $package.name = '@couldbeharshith/port-zap-win32-arm64'
+        $package.cpu = @('arm64')
+    }
     $package | Add-Member -NotePropertyName version -NotePropertyValue $version
     $package | ConvertTo-Json | Set-Content (Join-Path $npm.FullName 'package.json')
     Copy-Item (Join-Path $bundle.FullName 'QUICKSTART.md') (Join-Path $npm.FullName 'README.md')
@@ -29,7 +59,7 @@ try {
     npm pack $npm.FullName --ignore-scripts --pack-destination $output.FullName
 
     # Wheel installers put .data/scripts on the environment's Scripts path.
-    $wheel = Join-Path $output.FullName 'wheel'
+    $wheel = Join-Path $output.FullName "wheel-$Architecture"
     $distInfo = Join-Path $wheel "port_zap-$version.dist-info"
     $scripts = Join-Path $wheel "port_zap-$version.data/scripts"
     $licenses = Join-Path $distInfo 'licenses'
@@ -50,7 +80,7 @@ License-File: THIRD-PARTY-NOTICES.txt
     @"
 Wheel-Version: 1.0
 Root-Is-Purelib: false
-Tag: py3-none-win_amd64
+Tag: py3-none-$($settings.WheelPlatform)
 
 "@ | Set-Content (Join-Path $distInfo 'WHEEL')
     python -m wheel pack $wheel --dest-dir $output.FullName

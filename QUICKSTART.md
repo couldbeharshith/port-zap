@@ -17,7 +17,7 @@ pz -dev --dry-run
 
 Add the PATH line to your shell startup file to keep it in new terminals. Inspect with `pz -dev` on macOS versions without audit-token signaling.
 
-Once you have extracted the Windows x64 ZIP, keep `pz.exe` somewhere convenient. This PowerShell example copies it to a per-user folder on the system drive.
+Once you have extracted the Windows ZIP for your architecture, keep `pz.exe` somewhere convenient. This PowerShell example copies it to a per-user folder on the system drive.
 
 ```powershell
 $bin = Join-Path $env:LOCALAPPDATA 'Programs\PortZap'

@@ -1,6 +1,6 @@
 # Port Zap
 
-Port Zap is a Windows x64 and Apple Silicon macOS CLI for inspecting local TCP and UDP ports and stopping development servers by project. Run it from the checkout you want to clear before starting your next app.
+Port Zap is a Windows x64, Windows ARM64, and Apple Silicon macOS CLI for inspecting local TCP and UDP ports and stopping development servers by project. Run it from the checkout you want to clear before starting your next app.
 
 ## Install on Apple Silicon macOS
 
@@ -79,6 +79,18 @@ WinGet submission and PyPI publication are pending.
 
 Each binary package carries the Rust executable. See the [distribution guide](packaging/RELEASING.md) for PATH setup and release details.
 
+## Install on Windows ARM64
+
+On Windows 11 on Arm, download **port-zap-windows-arm64-distribution-preview** from the Windows workflow. The ZIP contains native ARM64 `pz.exe`, its SHA-256 checksum, a quick guide, and dependency notices. Extract it and use the same PowerShell checksum and help commands as the x64 ZIP. [Windows builds](https://github.com/couldbeharshith/port-zap/actions/workflows/windows-x64.yml)
+
+| Manager | Local preview install |
+| --- | --- |
+| npm | `npm install -g .\couldbeharshith-port-zap-win32-arm64-1.0.0.tgz` |
+| pip | `python -m pip install .\port_zap-1.0.0-py3-none-win_arm64.whl` |
+| uv | `uv tool install .\port_zap-1.0.0-py3-none-win_arm64.whl` |
+
+Use ARM64 Node for the npm tarball and ARM64 Python for the wheel. For a source install, use Rust 1.89 or newer with the ARM64 MSVC build tools and run `cargo install --path . --locked --target aarch64-pc-windows-msvc` from the checkout.
+
 ## Build from source
 
 With Rust 1.89 or newer and the x64 MSVC build tools, run the following from the checkout.
@@ -149,5 +161,7 @@ The Rust suite runs the compiled CLI against disposable listeners, including a r
 On Apple Silicon, install the same fixture requirements with a native Python 3 interpreter, then run `cargo test --locked --target aarch64-apple-darwin`. Set `PZ_TEST_REQUIRE_MACOS_CLEANUP=1` to require the cleanup tests to exercise audit-token signaling.
 
 To stage the same files as the CI artifact locally, put cargo-about 0.9.3 on PATH and run `pwsh -NoProfile -File packaging/stage-windows-x64.ps1`. The files appear in `target/port-zap-windows-x64` after the executable passes its smoke tests.
+
+On Windows ARM64, run the Windows suite with native Python and `cargo test --locked --target aarch64-pc-windows-msvc`. Stage the native bundle with `pwsh -NoProfile -File packaging/stage-windows.ps1 -Architecture arm64`.
 
 The historical Windows benchmark report records the Rust port’s performance against the retired Python CLI and links to the original benchmark harness. [Windows benchmark results](benchmarks/WINDOWS-X64.md)
