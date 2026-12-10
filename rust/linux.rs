@@ -41,7 +41,10 @@ struct ProcessStat {
 }
 
 fn stat(pid: u32) -> io::Result<ProcessStat> {
-    let data = fs::read(format!("/proc/{pid}/stat"))?;
+    parse_stat(&fs::read(format!("/proc/{pid}/stat"))?)
+}
+
+fn parse_stat(data: &[u8]) -> io::Result<ProcessStat> {
     // The comm field can contain whitespace and closing parentheses.
     let suffix = data
         .iter()
@@ -236,4 +239,60 @@ pub fn visit_sockets(table: SocketTable, mut visit: impl FnMut(SocketRow)) -> io
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stat_reads_start_time_after_a_non_utf8_command_with_parentheses() {
+        let row = b"410 (worker \xff) (dev)) S 41 42 43 0 -1 4194560 25 0 0 0 1 2 0 0 20 0 2 0 987654 4096";
+        let stat = parse_stat(row).unwrap();
+        assert_eq!(
+            (stat.state, stat.parent, stat.session, stat.start),
+            (b'S', 41, 43, 987654)
+        );
+        assert!(parse_stat(b"410 (worker) S 41 42 43").is_err());
+    }
+
+    #[test]
+    fn proc_socket_rows_decode_ipv4_listeners_and_ipv6_peers() {
+        let listen = " 0: 0100007F:1F40 00000000:0000 0A 00000000:00000000 00:00000000 00000000 1000 0 192837";
+        let row = parse_row(listen, SocketTable::Listeners).unwrap();
+        assert_eq!((row.local, row.port), ("127.0.0.1".parse().unwrap(), 8000));
+        assert_eq!(
+            (row.state, row.remote, row.socket),
+            ("Listen", None, 192837)
+        );
+        assert!(parse_row(listen, SocketTable::Connections).is_none());
+
+        let connected = " 1: B80D0120000000000000000001000000:1F40 B80D0120000000000000000002000000:C350 01 00000000:00000000 00:00000000 00000000 1000 0 192838";
+        let row = parse_row(connected, SocketTable::Connections).unwrap();
+        assert_eq!(row.local, "2001:db8::1".parse::<IpAddr>().unwrap());
+        assert_eq!(row.remote, Some(("2001:db8::2".parse().unwrap(), 50_000)));
+        assert_eq!(row.state, "Established");
+        assert!(parse_row(connected, SocketTable::Listeners).is_none());
+    }
+
+    #[test]
+    fn proc_udp_rows_require_a_valid_bound_port_and_inode_field() {
+        let bound = " 2: 0100007F:14E9 00000000:0000 07 00000000:00000000 00:00000000 00000000 1000 0 192839";
+        let row = parse_row(bound, SocketTable::Udp).unwrap();
+        assert_eq!(
+            (row.port, row.state, row.remote, row.socket),
+            (5353, "Bound", None, 192839)
+        );
+        for invalid in [
+            bound.replace("14E9", "0000"),
+            bound.replace("0100007F", "0100007X"),
+            bound.replace("192839", ""),
+            bound.replace("192839", "unknown"),
+        ] {
+            assert!(
+                parse_row(&invalid, SocketTable::Udp).is_none(),
+                "{invalid:?}"
+            );
+        }
+    }
 }
