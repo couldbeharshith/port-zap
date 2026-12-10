@@ -319,3 +319,87 @@ pub fn show(
     out.flush()?;
     Ok(groups)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn snapshot() -> Snapshot {
+        let row = Endpoint {
+            port: 8000,
+            proto: "TCP",
+            pid: 32,
+            state: "Listen".into(),
+            local: "127.0.0.1".into(),
+            remote: String::new(),
+            remote_port: 0,
+            #[cfg(unix)]
+            socket: 1,
+        };
+        let infos = BTreeMap::from([
+            (
+                31,
+                Info {
+                    name: "shell\rname".into(),
+                    ..Info::default()
+                },
+            ),
+            (
+                row.pid,
+                Info {
+                    parent: Some(31),
+                    name: "worker\x1b[2J".into(),
+                    stem: "worker\x1b[2J".into(),
+                    cmd: vec!["python".into(), "app\nnext.py".into()],
+                    ..Info::default()
+                },
+            ),
+        ]);
+        (vec![row], infos)
+    }
+
+    #[test]
+    fn text_output_escapes_process_names_and_commands_in_all_views() {
+        let opts = Options {
+            detail: true,
+            tree: true,
+            ..Options::default()
+        };
+        let mut out = Vec::new();
+        show(&opts, &snapshot(), None, &mut out).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(!out.contains(['\x1b', '\r']));
+        assert!(out.contains(r"worker\u{1b}[2J"));
+        assert!(out.contains(r"shell\rname"));
+        assert!(
+            out.lines()
+                .any(|line| line.starts_with("CommandLine: ") && line.contains(r"app\nnext.py"))
+        );
+        assert!(!out.contains("app\nnext.py"));
+    }
+
+    #[test]
+    fn json_tree_wraps_the_same_port_rows_and_keeps_metadata_lossless() {
+        let mut opts = Options {
+            json: true,
+            ..Options::default()
+        };
+        let snapshot = snapshot();
+        let mut out = Vec::new();
+        show(&opts, &snapshot, None, &mut out).unwrap();
+        let rows: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(rows.as_array().unwrap().len(), 1);
+        assert_eq!(rows[0]["Process"], "worker\x1b[2J");
+
+        opts.tree = true;
+        out.clear();
+        show(&opts, &snapshot, None, &mut out).unwrap();
+        let tree: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(tree["Ports"], rows);
+        assert_eq!(tree["Trees"][0]["PID"], 32);
+        assert_eq!(tree["Trees"][0]["Related"][0]["Relation"], "Parent");
+        assert_eq!(tree["Trees"][0]["Related"][0]["Process"], "shell\rname");
+        assert!(tree.get("Opened").is_none());
+        assert!(tree.get("Closed").is_none());
+    }
+}
