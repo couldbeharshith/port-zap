@@ -595,6 +595,21 @@ pub fn run(opts: &Options) -> io::Result<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn listener() -> Endpoint {
+        Endpoint {
+            port: 8000,
+            proto: "TCP",
+            pid: 31,
+            state: "Listen".into(),
+            local: "127.0.0.1".into(),
+            remote: String::new(),
+            remote_port: 0,
+            #[cfg(unix)]
+            socket: 1,
+        }
+    }
+
     #[cfg(windows)]
     #[test]
     fn force_preserves_identity_and_system_protections() {
@@ -658,29 +673,24 @@ mod tests {
     fn revalidation_rejects_pid_reuse_and_endpoint_handoff() {
         let old = Info {
             birth: Some(10),
+            cmd: vec!["python".into(), "app.py".into()],
             ..Info::default()
         };
-        assert!(
-            same_identity(
-                &old,
-                Some(&Info {
-                    birth: Some(11),
-                    ..old.clone()
-                })
-            )
-            .is_err()
-        );
-        let row = Endpoint {
-            port: 8000,
-            proto: "TCP",
-            pid: 31,
-            state: "Listen".into(),
-            local: "127.0.0.1".into(),
-            remote: String::new(),
-            remote_port: 0,
-            #[cfg(unix)]
-            socket: 1,
+        let reused = Info {
+            birth: Some(11),
+            ..old.clone()
         };
+        let changed_command = Info {
+            cmd: vec!["python".into(), "other.py".into()],
+            ..old.clone()
+        };
+        assert!(same_identity(&old, Some(&old)).is_ok());
+        for now in [None, Some(&reused), Some(&changed_command)] {
+            assert!(same_identity(&old, now).is_err());
+        }
+        let missing_birth = Info { birth: None, ..old };
+        assert!(same_identity(&missing_birth, Some(&missing_birth)).is_err());
+        let row = listener();
         assert!(
             owns(
                 std::slice::from_ref(&row),
@@ -691,5 +701,61 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn revalidation_rejects_a_rebound_socket_with_the_same_owner_and_address() {
+        let row = listener();
+        let selected = std::slice::from_ref(&row);
+        assert!(owns(selected, selected).is_ok());
+        let rebound = Endpoint {
+            socket: 2,
+            ..row.clone()
+        };
+        assert!(owns(selected, &[rebound]).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reload_worker_grouping_requires_a_shared_listener_for_every_selected_row() {
+        let parent = listener();
+        let worker = Endpoint {
+            pid: 32,
+            ..parent.clone()
+        };
+        let infos = BTreeMap::from([(
+            worker.pid,
+            Info {
+                parent: Some(parent.pid),
+                app: Some("Uvicorn/FastAPI"),
+                cmd: [
+                    "python",
+                    "-c",
+                    "from multiprocessing.spawn import spawn_main; spawn_main(tracker_fd=3, pipe_handle=52)",
+                    "--multiprocessing-fork",
+                ].map(String::from).to_vec(),
+                ..Info::default()
+            },
+        )]);
+        let independent = Endpoint {
+            socket: 2,
+            ..worker.clone()
+        };
+        let with_unknown_socket = Endpoint {
+            socket: 0,
+            ..worker.clone()
+        };
+        for (rows, grouped) in [
+            (vec![worker.clone()], true),
+            (vec![worker.clone(), independent], false),
+            (vec![with_unknown_socket], false),
+        ] {
+            let mut owners =
+                BTreeMap::from([(parent.pid, vec![parent.clone()]), (worker.pid, rows)]);
+            group_reload_owners(&mut owners, &infos);
+            assert!(owners.contains_key(&parent.pid));
+            assert_eq!(owners.contains_key(&worker.pid), !grouped);
+        }
     }
 }
